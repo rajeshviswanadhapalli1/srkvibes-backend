@@ -1,0 +1,167 @@
+const mongoose = require('mongoose');
+
+const userSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  phone: { type: String, default: '' },
+  passwordHash: { type: String, required: true },
+  role: { type: String, enum: ['user', 'admin'], default: 'user' },
+}, { timestamps: true });
+
+const refreshTokenSchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  tokenHash: { type: String, required: true, unique: true },
+  role: { type: String, enum: ['user', 'admin'], required: true },
+  expiresAt: { type: Date, required: true },
+  revokedAt: { type: Date, default: null },
+}, { timestamps: true });
+
+const categorySchema = new mongoose.Schema({
+  slug: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  image: { type: String, default: '' },
+  imagePublicId: { type: String, default: '' },
+  sizeLabel: { type: String, default: 'Size' },
+  sizes: { type: [String], default: [] },
+  colors: { type: [{ color: String, hex: String }], default: [] },
+}, { timestamps: true });
+
+const variantSchema = new mongoose.Schema({
+  size: { type: String, required: true },
+  color: { type: String, required: true },
+  hex: { type: String, default: '#7B1848' },
+  price: { type: Number, required: true },
+  mrp: { type: Number, required: true },
+  stock: { type: Number, required: true, min: 0 },
+  barcode: { type: String, required: true, unique: true },
+}, { _id: true });
+
+const productSchema = new mongoose.Schema({
+  slug: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  category: { type: String, required: true, index: true },
+  description: { type: String, default: '' },
+  image: { type: String, default: '' },
+  imagePublicId: { type: String, default: '' },
+  gallery: { type: [String], default: [] },
+  rating: { type: Number, default: 4.8 },
+  reviews: { type: Number, default: 0 },
+  variants: { type: [variantSchema], default: [] },
+}, { timestamps: true });
+
+const cartItemSchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  productId: { type: String, required: true },
+  variantId: { type: String, required: true },
+  qty: { type: Number, required: true, min: 1 },
+}, { timestamps: true });
+cartItemSchema.index({ user: 1, variantId: 1 }, { unique: true });
+
+const wishlistSchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  productId: { type: String, required: true },
+}, { timestamps: true });
+wishlistSchema.index({ user: 1, productId: 1 }, { unique: true });
+
+const orderItemSchema = new mongoose.Schema({
+  productId: String,
+  variantId: String,
+  name: String,
+  category: String,
+  barcode: String,
+  size: String,
+  color: String,
+  qty: Number,
+  price: Number,
+}, { _id: false });
+
+const orderSchema = new mongoose.Schema({
+  orderNumber: { type: String, required: true, unique: true },
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  customer: { type: String, required: true },
+  email: { type: String, default: '' },
+  phone: { type: String, default: '' },
+  amount: { type: Number, required: true },
+  shipping: { type: Number, default: 0 },
+  status: { type: String, default: 'Awaiting payment' },
+  paymentStatus: { type: String, enum: ['pending', 'success', 'failed'], default: 'pending' },
+  utr: { type: String, default: '' },
+  channel: { type: String, enum: ['Online', 'Offline'], default: 'Online' },
+  items: { type: [orderItemSchema], default: [] },
+  address: { type: Object, default: {} },
+  date: { type: String, required: true },
+}, { timestamps: true });
+
+const paymentSchema = new mongoose.Schema({
+  order: { type: String, required: true },
+  amount: { type: Number, required: true },
+  method: { type: String, default: 'UPI' },
+  utr: { type: String, default: '' },
+  status: { type: String, enum: ['Pending', 'Success', 'Failed'], default: 'Pending' },
+  date: { type: String, required: true },
+}, { timestamps: true });
+
+const offlineBillSchema = new mongoose.Schema({
+  billNumber: { type: String, required: true, unique: true },
+  customer: { type: String, default: 'Walk-in' },
+  phone: { type: String, default: '' },
+  note: { type: String, default: '' },
+  items: { type: [orderItemSchema], default: [] },
+  subtotal: { type: Number, required: true },
+  total: { type: Number, required: true },
+  date: { type: String, required: true },
+  channel: { type: String, default: 'Offline' },
+}, { timestamps: true });
+
+const settingSchema = new mongoose.Schema({
+  key: { type: String, default: 'store', unique: true },
+  websiteName: { type: String, default: 'SRK Vibes' },
+  logoName: { type: String, default: 'SRK Vibes' },
+  primaryColor: { type: String, default: '#7B1848' },
+  whatsapp: { type: String, default: '' },
+  email: { type: String, default: '' },
+  phone: { type: String, default: '' },
+  address: { type: String, default: '' },
+  showPrices: { type: Boolean, default: true },
+  upiId: { type: String, default: '' },
+  upiName: { type: String, default: '' },
+  paymentQrUrl: { type: String, default: '' },
+  paymentQrPublicId: { type: String, default: '' },
+  heroImage: { type: String, default: '' },
+  aboutImage: { type: String, default: '' },
+  loginImage: { type: String, default: '' },
+}, { timestamps: true });
+
+const faqSchema = new mongoose.Schema({
+  q: { type: String, required: true },
+  a: { type: String, required: true },
+  order: { type: Number, default: 0 },
+}, { timestamps: true });
+
+const collectionSchema = new mongoose.Schema({
+  slug: { type: String, required: true, unique: true },
+  title: { type: String, required: true },
+  image: { type: String, default: '' },
+  query: { type: String, default: '' },
+}, { timestamps: true });
+
+const counterSchema = new mongoose.Schema({
+  key: { type: String, unique: true },
+  value: { type: Number, default: 0 },
+});
+
+module.exports = {
+  User: mongoose.model('User', userSchema),
+  RefreshToken: mongoose.model('RefreshToken', refreshTokenSchema),
+  Category: mongoose.model('Category', categorySchema),
+  Product: mongoose.model('Product', productSchema),
+  CartItem: mongoose.model('CartItem', cartItemSchema),
+  Wishlist: mongoose.model('Wishlist', wishlistSchema),
+  Order: mongoose.model('Order', orderSchema),
+  Payment: mongoose.model('Payment', paymentSchema),
+  OfflineBill: mongoose.model('OfflineBill', offlineBillSchema),
+  Setting: mongoose.model('Setting', settingSchema),
+  Faq: mongoose.model('Faq', faqSchema),
+  Collection: mongoose.model('Collection', collectionSchema),
+  Counter: mongoose.model('Counter', counterSchema),
+};
