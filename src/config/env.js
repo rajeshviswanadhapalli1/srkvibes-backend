@@ -6,10 +6,19 @@ function required(name) {
   return value;
 }
 
+function normalizeOrigins(value) {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((origin) => (origin.startsWith('http://') || origin.startsWith('https://') ? origin : `https://${origin}`))
+    .join(',');
+}
+
 const env = {
   port: Number(process.env.PORT || 5001),
   mongoUri: required('MONGODB_URI'),
-  corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:3010',
+  corsOrigin: normalizeOrigins(process.env.CORS_ORIGIN || 'http://localhost:3010'),
   jwt: {
     accessSecret: required('JWT_ACCESS_SECRET'),
     refreshSecret: required('JWT_REFRESH_SECRET'),

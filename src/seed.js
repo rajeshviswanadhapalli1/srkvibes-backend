@@ -116,6 +116,7 @@ async function uploadRemote(url, folder, seedKey) {
 }
 
 async function seed() {
+  console.log('Seeding database...');
   const admin = await User.findOne({ email: env.admin.email });
   if (!admin) {
     await User.create({

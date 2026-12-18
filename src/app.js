@@ -18,6 +18,10 @@ app.get('/', (req, res) => {
   res.json({ message: 'SRK Vibes API is running' });
 });
 
+app.get('/health', (req, res) => {
+  res.json({ ok: true, message: 'SRK Vibes API is running' });
+});
+
 app.use('/api/v1', routes);
 app.use(errorHandler);
 
