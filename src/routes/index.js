@@ -5,7 +5,11 @@ const upload = require('../middleware/upload');
 const authService = require('../services/auth.service');
 const catalog = require('../services/catalog.service');
 const commerce = require('../services/commerce.service');
+const branches = require('../services/branch.service');
 const { serializeUser } = require('../utils/serialize');
+
+const staff = authorize('admin', 'superadmin');
+const superOnly = authorize('superadmin');
 
 const router = express.Router();
 
@@ -46,8 +50,16 @@ router.get('/categories', asyncHandler(async (req, res) => {
   res.json({ categories: await catalog.listCategories() });
 }));
 
+router.get('/branches', asyncHandler(async (req, res) => {
+  res.json({ branches: await branches.listBranches() });
+}));
+
+router.get('/branches/:slug', asyncHandler(async (req, res) => {
+  res.json({ branch: await branches.getBranch(req.params.slug) });
+}));
+
 router.get('/products', asyncHandler(async (req, res) => {
-  res.json({ products: await catalog.listProducts() });
+  res.json({ products: await catalog.listProducts(req.query.branch) });
 }));
 
 router.get('/products/:id', asyncHandler(async (req, res) => {
@@ -94,78 +106,108 @@ router.get('/orders/mine', authenticate, authorize('user'), asyncHandler(async (
   res.json({ orders: await commerce.myOrders(req.user._id) });
 }));
 
-router.get('/admin/orders', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ orders: await commerce.adminOrders() });
+router.get('/admin/products', authenticate, staff, asyncHandler(async (req, res) => {
+  const branch = req.user.role === 'superadmin' ? req.query.branch : req.user.branch;
+  res.json({ products: await catalog.listProducts(branch) });
 }));
 
-router.patch('/admin/orders/:id', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ order: await commerce.updateOrderStatus(req.params.id, req.body?.status) });
+router.get('/admin/orders', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ orders: await commerce.adminOrders(req.user) });
 }));
 
-router.get('/admin/payments', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ payments: await commerce.adminPayments() });
+router.patch('/admin/orders/:id', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ order: await commerce.updateOrderStatus(req.params.id, req.body?.status, req.user) });
 }));
 
-router.post('/admin/payments/:order/confirm', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json(await commerce.confirmQrPayment(req.params.order, true, req.body?.utr, req.body?.amount));
+router.get('/admin/payments', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ payments: await commerce.adminPayments(req.user) });
 }));
 
-router.post('/admin/payments/:order/fail', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json(await commerce.confirmQrPayment(req.params.order, false));
+router.post('/admin/payments/:order/confirm', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json(await commerce.confirmQrPayment(req.params.order, true, req.body?.utr, req.body?.amount, req.user));
 }));
 
-router.get('/admin/customers', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ customers: await commerce.adminCustomers() });
+router.post('/admin/payments/:order/fail', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json(await commerce.confirmQrPayment(req.params.order, false, undefined, undefined, req.user));
 }));
 
-router.get('/admin/bills', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ bills: await commerce.listBills() });
+router.get('/admin/customers', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ customers: await commerce.adminCustomers(req.user) });
 }));
 
-router.post('/admin/bills', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.status(201).json({ bill: await commerce.createOfflineBill(req.body || {}) });
+router.get('/admin/bills', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ bills: await commerce.listBills(req.user) });
 }));
 
-router.get('/admin/barcode/:code', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  const match = await catalog.findByBarcode(req.params.code);
+router.post('/admin/bills', authenticate, staff, asyncHandler(async (req, res) => {
+  res.status(201).json({ bill: await commerce.createOfflineBill(req.body || {}, req.user) });
+}));
+
+router.get('/admin/barcode/:code', authenticate, staff, asyncHandler(async (req, res) => {
+  const match = await catalog.findByBarcode(req.params.code, req.user);
   res.json({ match });
 }));
 
-router.post('/admin/categories', authenticate, authorize('admin'), upload.categoryImage, asyncHandler(async (req, res) => {
+router.post('/admin/categories', authenticate, superOnly, upload.categoryImage, asyncHandler(async (req, res) => {
   res.status(201).json({ category: await catalog.saveCategory(req.body || {}, req.file) });
 }));
 
-router.put('/admin/categories/:id', authenticate, authorize('admin'), upload.categoryImage, asyncHandler(async (req, res) => {
+router.put('/admin/categories/:id', authenticate, superOnly, upload.categoryImage, asyncHandler(async (req, res) => {
   res.json({ category: await catalog.saveCategory(req.body || {}, req.file, req.params.id) });
 }));
 
-router.post('/admin/products', authenticate, authorize('admin'), upload.productImage, asyncHandler(async (req, res) => {
-  res.status(201).json({ product: await catalog.saveProduct(req.body || {}, req.file) });
+router.post('/admin/products', authenticate, staff, upload.productImage, asyncHandler(async (req, res) => {
+  res.status(201).json({ product: await catalog.saveProduct(req.body || {}, req.file, undefined, req.user) });
 }));
 
-router.put('/admin/products/:id', authenticate, authorize('admin'), upload.productImage, asyncHandler(async (req, res) => {
-  res.json({ product: await catalog.saveProduct(req.body || {}, req.file, req.params.id) });
+router.put('/admin/products/:id', authenticate, staff, upload.productImage, asyncHandler(async (req, res) => {
+  res.json({ product: await catalog.saveProduct(req.body || {}, req.file, req.params.id, req.user) });
 }));
 
-router.delete('/admin/products/:id', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  await catalog.deleteProduct(req.params.id);
+router.delete('/admin/products/:id', authenticate, staff, asyncHandler(async (req, res) => {
+  await catalog.deleteProduct(req.params.id, req.user);
   res.json({ ok: true });
 }));
 
-router.patch('/admin/products/:id/variants/:variantId/stock', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
-  res.json({ product: await catalog.updateVariantStock(req.params.id, req.params.variantId, req.body?.stock) });
+router.patch('/admin/products/:id/variants/:variantId/stock', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ product: await catalog.updateVariantStock(req.params.id, req.params.variantId, req.body?.stock, req.user) });
 }));
 
-router.put('/admin/settings', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
+router.put('/admin/settings', authenticate, superOnly, asyncHandler(async (req, res) => {
   res.json({ settings: await commerce.updateSettings(req.body || {}) });
 }));
 
-router.put('/admin/payment-qr', authenticate, authorize('admin'), upload.paymentQr, asyncHandler(async (req, res) => {
+router.put('/admin/payment-qr', authenticate, superOnly, upload.paymentQr, asyncHandler(async (req, res) => {
   res.json({ settings: await commerce.savePaymentQr(req.file) });
 }));
 
-router.put('/admin/settings/hero', authenticate, authorize('admin'), upload.settingsImage, asyncHandler(async (req, res) => {
+router.put('/admin/settings/hero', authenticate, superOnly, upload.settingsImage, asyncHandler(async (req, res) => {
   res.json({ settings: await commerce.saveStoreImage('heroImage', req.file) });
+}));
+
+router.get('/admin/branches', authenticate, staff, asyncHandler(async (req, res) => {
+  const all = await branches.listBranches();
+  res.json({ branches: req.user.role === 'superadmin' ? all : all.filter((item) => item.id === req.user.branch) });
+}));
+
+router.post('/admin/branches', authenticate, superOnly, upload.branchLogo, asyncHandler(async (req, res) => {
+  res.status(201).json({ branch: await branches.saveBranch(req.body || {}, req.file) });
+}));
+
+router.put('/admin/branches/:id', authenticate, staff, upload.branchLogo, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'superadmin' && req.user.branch !== req.params.id) {
+    res.status(403).json({ message: 'This belongs to another branch.' });
+    return;
+  }
+  res.json({ branch: await branches.saveBranch(req.body || {}, req.file, req.params.id) });
+}));
+
+router.get('/admin/admins', authenticate, superOnly, asyncHandler(async (req, res) => {
+  res.json({ admins: await branches.listAdmins() });
+}));
+
+router.post('/admin/admins', authenticate, superOnly, asyncHandler(async (req, res) => {
+  res.status(201).json({ admin: await branches.createAdmin(req.body || {}) });
 }));
 
 module.exports = router;

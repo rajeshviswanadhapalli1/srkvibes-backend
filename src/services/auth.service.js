@@ -47,9 +47,9 @@ async function login({ email, password, role }) {
   if (!user) throw ApiError.unauthorized('Those details do not match.');
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) throw ApiError.unauthorized('Those details do not match.');
-  if (role && user.role !== role) {
-    throw ApiError.forbidden(role === 'admin' ? 'This account cannot open the admin panel.' : 'Use the admin login for this account.');
-  }
+  const staff = user.role === 'admin' || user.role === 'superadmin';
+  if (role === 'admin' && !staff) throw ApiError.forbidden('This account cannot open the admin panel.');
+  if (role === 'user' && user.role !== 'user') throw ApiError.forbidden('Use the admin login for this account.');
   return issueTokens(user);
 }
 

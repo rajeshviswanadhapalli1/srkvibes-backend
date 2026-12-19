@@ -18,7 +18,12 @@ function normalizeOrigins(value) {
 const env = {
   port: Number(process.env.PORT || 5001),
   mongoUri: required('MONGODB_URI'),
-  corsOrigin: normalizeOrigins(process.env.CORS_ORIGIN || 'http://localhost:3010'),
+  corsOrigin: normalizeOrigins([
+    process.env.CORS_ORIGIN || '',
+    'http://localhost:3010',
+    'http://127.0.0.1:3010',
+    'https://srkvibes.vercel.app',
+  ].filter(Boolean).join(',')),
   jwt: {
     accessSecret: required('JWT_ACCESS_SECRET'),
     refreshSecret: required('JWT_REFRESH_SECRET'),

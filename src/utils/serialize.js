@@ -9,6 +9,15 @@ function serializeUser(user) {
     email: user.email,
     phone: user.phone || '',
     role: user.role,
+    branch: user.branch || '',
+  };
+}
+
+function serializeBranch(branch) {
+  return {
+    id: branch.slug,
+    name: branch.name,
+    logo: branch.logo || '',
   };
 }
 
@@ -38,6 +47,7 @@ function serializeProduct(product) {
     id: product.slug,
     name: product.name,
     category: product.category,
+    branch: product.branch || 'srkvibes',
     description: product.description || '',
     image: product.image || '',
     gallery: product.gallery?.length ? product.gallery : (product.image ? [product.image] : []),
@@ -61,6 +71,7 @@ function serializeOrder(order) {
     utr: order.utr || '',
     date: order.date,
     channel: order.channel,
+    branch: order.branch || 'srkvibes',
     items: order.items || [],
     address: order.address || {},
   };
@@ -88,6 +99,7 @@ function serializeBill(bill) {
     note: bill.note || '',
     date: bill.date,
     channel: 'Offline',
+    branch: bill.branch || 'srkvibes',
   };
 }
 
@@ -128,6 +140,7 @@ function slugify(value) {
 
 module.exports = {
   serializeUser,
+  serializeBranch,
   serializeCategory,
   serializeProduct,
   serializeOrder,

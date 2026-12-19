@@ -5,13 +5,21 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   phone: { type: String, default: '' },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['user', 'admin'], default: 'user' },
+  role: { type: String, enum: ['user', 'admin', 'superadmin'], default: 'user' },
+  branch: { type: String, default: '', index: true },
+}, { timestamps: true });
+
+const branchSchema = new mongoose.Schema({
+  slug: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  logo: { type: String, default: '' },
+  logoPublicId: { type: String, default: '' },
 }, { timestamps: true });
 
 const refreshTokenSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   tokenHash: { type: String, required: true, unique: true },
-  role: { type: String, enum: ['user', 'admin'], required: true },
+  role: { type: String, enum: ['user', 'admin', 'superadmin'], required: true },
   expiresAt: { type: Date, required: true },
   revokedAt: { type: Date, default: null },
 }, { timestamps: true });
@@ -39,6 +47,7 @@ const variantSchema = new mongoose.Schema({
 const productSchema = new mongoose.Schema({
   slug: { type: String, required: true, unique: true },
   name: { type: String, required: true },
+  branch: { type: String, default: 'srkvibes', index: true },
   category: { type: String, required: true, index: true },
   description: { type: String, default: '' },
   image: { type: String, default: '' },
@@ -87,6 +96,7 @@ const orderSchema = new mongoose.Schema({
   paymentStatus: { type: String, enum: ['pending', 'success', 'failed'], default: 'pending' },
   utr: { type: String, default: '' },
   channel: { type: String, enum: ['Online', 'Offline'], default: 'Online' },
+  branch: { type: String, default: 'srkvibes', index: true },
   items: { type: [orderItemSchema], default: [] },
   address: { type: Object, default: {} },
   date: { type: String, required: true },
@@ -111,6 +121,7 @@ const offlineBillSchema = new mongoose.Schema({
   total: { type: Number, required: true },
   date: { type: String, required: true },
   channel: { type: String, default: 'Offline' },
+  branch: { type: String, default: 'srkvibes', index: true },
 }, { timestamps: true });
 
 const settingSchema = new mongoose.Schema({
@@ -152,6 +163,7 @@ const counterSchema = new mongoose.Schema({
 
 module.exports = {
   User: mongoose.model('User', userSchema),
+  Branch: mongoose.model('Branch', branchSchema),
   RefreshToken: mongoose.model('RefreshToken', refreshTokenSchema),
   Category: mongoose.model('Category', categorySchema),
   Product: mongoose.model('Product', productSchema),

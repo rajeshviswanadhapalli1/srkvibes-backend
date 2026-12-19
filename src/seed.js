@@ -4,6 +4,7 @@ const { cloudinary, isConfigured } = require('./config/cloudinary');
 const {
   User, Category, Product, Setting, Faq, Collection, Counter,
 } = require('./models');
+const { ensureBranches } = require('./services/branch.service');
 
 const COLORS = {
   walnut: { color: 'Walnut', hex: '#6B3E2E' },
@@ -123,7 +124,7 @@ async function seed() {
       name: env.admin.name,
       email: env.admin.email,
       passwordHash: await bcrypt.hash(env.admin.password, 10),
-      role: 'admin',
+      role: 'superadmin',
     });
     console.log('Seeded admin account');
   }
@@ -199,6 +200,7 @@ async function seed() {
         slug: item.slug,
         name: item.name,
         category: item.category,
+        branch: 'srkvibes',
         description: item.description,
         rating: item.rating,
         reviews: item.reviews,
@@ -216,6 +218,7 @@ async function seed() {
   if (!orderCount) await Counter.create({ key: 'order', value: 1000 });
   const billCount = await Counter.findOne({ key: 'bill' });
   if (!billCount) await Counter.create({ key: 'bill', value: 0 });
+  await ensureBranches();
 }
 
 module.exports = seed;

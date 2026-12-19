@@ -3,6 +3,7 @@ const ApiError = require('../utils/ApiError');
 const {
   Product, CartItem, Wishlist, Order, Payment, OfflineBill, Setting, User, Counter, Faq, Collection,
 } = require('../models');
+const { listBranches, scopedBranch, assertBranch, isSuper } = require('./branch.service');
 const {
   serializeOrder, serializePayment, serializeBill, serializeSettings, today, nowStamp,
 } = require('../utils/serialize');
@@ -31,6 +32,7 @@ async function getPublicStore() {
     showPrices: setting.showPrices,
     faqs: faqs.map((item) => ({ q: item.q, a: item.a })),
     collections: collections.map((item) => ({ id: item.slug, title: item.title, image: item.image, query: item.query })),
+    branches: await listBranches(),
   };
 }
 
@@ -107,6 +109,7 @@ async function cartLines(userId) {
       variantId: String(variant._id),
       name: product.name,
       category: product.category,
+      branch: product.branch || 'srkvibes',
       barcode: variant.barcode,
       size: variant.size,
       color: variant.color,
@@ -126,55 +129,73 @@ async function createCheckout(user, address) {
   if (!upiId && !setting.paymentQrUrl) throw ApiError.badRequest('Add the shop UPI ID in Settings so checkout can fill the payment amount.');
   const items = await cartLines(user._id);
   if (!items.length) throw ApiError.badRequest('Your cart is empty.');
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const shipping = subtotal > 2000 ? 0 : 49;
-  const orderNumber = `#${await nextNumber('order', 'SRKV', 4)}`;
-  const order = await Order.create({
-    orderNumber,
-    user: user._id,
-    customer: address.fullName,
-    email: address.email || user.email,
-    phone: address.phone,
-    amount: subtotal + shipping,
-    shipping,
-    status: 'Awaiting payment',
-    paymentStatus: 'pending',
-    channel: 'Online',
-    items,
-    address,
-    date: today(),
+  if (upiId && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) throw ApiError.badRequest('The shop UPI ID should look like name@bank.');
+
+  const groups = new Map();
+  items.forEach((item) => {
+    const branch = item.branch || 'srkvibes';
+    if (!groups.has(branch)) groups.set(branch, []);
+    groups.get(branch).push(item);
   });
-  await Payment.create({
-    order: orderNumber,
-    amount: order.amount,
-    method: 'UPI QR',
-    status: 'Pending',
-    date: today(),
-  });
-  let qrUrl = setting.paymentQrUrl || '';
-  let upiUrl = '';
-  if (upiId) {
-    if (!/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) throw ApiError.badRequest('The shop UPI ID should look like name@bank.');
-    const payee = setting.upiName || setting.websiteName || 'SRK Vibes';
-    const query = [
-      ['pa', upiId],
-      ['pn', payee],
-      ['am', Number(order.amount).toFixed(2)],
-      ['cu', 'INR'],
-      ['tn', order.orderNumber.replace('#', '')],
-    ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
-    upiUrl = `upi://pay?${query}`;
-    qrUrl = await QRCode.toDataURL(upiUrl, { margin: 1, width: 360, errorCorrectionLevel: 'M' });
-  }
-  return {
-    order: serializeOrder(order),
-    payment: {
+
+  const orders = [];
+  const payments = [];
+  for (const [branch, branchItems] of groups) {
+    const subtotal = branchItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const shipping = subtotal > 2000 ? 0 : 49;
+    const orderNumber = `#${await nextNumber('order', 'SRKV', 4)}`;
+    const order = await Order.create({
+      orderNumber,
+      user: user._id,
+      customer: address.fullName,
+      email: address.email || user.email,
+      phone: address.phone,
+      amount: subtotal + shipping,
+      shipping,
+      status: 'Awaiting payment',
+      paymentStatus: 'pending',
+      channel: 'Online',
+      branch,
+      items: branchItems,
+      address,
+      date: today(),
+    });
+    await Payment.create({
+      order: orderNumber,
+      amount: order.amount,
+      method: 'UPI QR',
+      status: 'Pending',
+      date: today(),
+    });
+    let qrUrl = setting.paymentQrUrl || '';
+    let upiUrl = '';
+    if (upiId) {
+      const payee = setting.upiName || setting.websiteName || 'SRK Vibes';
+      const query = [
+        ['pa', upiId],
+        ['pn', payee],
+        ['am', Number(order.amount).toFixed(2)],
+        ['cu', 'INR'],
+        ['tn', order.orderNumber.replace('#', '')],
+      ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+      upiUrl = `upi://pay?${query}`;
+      qrUrl = await QRCode.toDataURL(upiUrl, { margin: 1, width: 360, errorCorrectionLevel: 'M' });
+    }
+    orders.push(serializeOrder(order));
+    payments.push({
       qrUrl,
       upiUrl,
       amountFilled: Boolean(upiUrl),
       amount: order.amount,
       orderId: order.orderNumber,
-    },
+      branch,
+    });
+  }
+  return {
+    order: orders[0],
+    payment: payments[0],
+    orders,
+    payments,
   };
 }
 
@@ -251,9 +272,10 @@ function rupeePaise(value) {
   return Math.round(amount * 100);
 }
 
-async function confirmQrPayment(orderId, received, shopUtr, paidAmount) {
+async function confirmQrPayment(orderId, received, shopUtr, paidAmount, admin) {
   const order = await Order.findOne({ orderNumber: orderId });
   if (!order) throw ApiError.notFound('Order not found.');
+  if (admin) assertBranch(admin, order.branch || 'srkvibes');
   if (order.paymentStatus !== 'pending') throw ApiError.badRequest('This payment is already closed.');
   if (received && !order.utr) throw ApiError.badRequest('The customer has not submitted a UTR yet.');
   if (received) {
@@ -280,27 +302,48 @@ async function myOrders(userId) {
   return orders.map(serializeOrder);
 }
 
-async function adminOrders() {
-  const orders = await Order.find().sort({ createdAt: -1 });
+function orderFilter(admin) {
+  const branch = scopedBranch(admin);
+  return branch ? { branch } : {};
+}
+
+async function adminOrders(admin) {
+  const orders = await Order.find(orderFilter(admin)).sort({ createdAt: -1 });
   return orders.map(serializeOrder);
 }
 
-async function updateOrderStatus(id, status) {
-  const order = await Order.findOneAndUpdate({ orderNumber: id }, { status }, { new: true });
-  if (!order) throw ApiError.notFound('Order not found.');
-  return serializeOrder(order);
+async function updateOrderStatus(id, status, admin) {
+  const existing = await Order.findOne({ orderNumber: id });
+  if (!existing) throw ApiError.notFound('Order not found.');
+  assertBranch(admin, existing.branch || 'srkvibes');
+  existing.status = status;
+  await existing.save();
+  return serializeOrder(existing);
 }
 
-async function adminPayments() {
-  const payments = await Payment.find().sort({ createdAt: -1 });
+async function adminPayments(admin) {
+  const branch = scopedBranch(admin);
+  if (!branch) {
+    const payments = await Payment.find().sort({ createdAt: -1 });
+    return payments.map(serializePayment);
+  }
+  const orders = await Order.find({ branch }).select('orderNumber');
+  const ids = orders.map((order) => order.orderNumber);
+  const payments = await Payment.find({ order: { $in: ids } }).sort({ createdAt: -1 });
   return payments.map(serializePayment);
 }
 
-async function adminCustomers() {
-  const users = await User.find({ role: 'user' }).sort({ createdAt: -1 });
+async function adminCustomers(admin) {
+  const branch = scopedBranch(admin);
+  let users = await User.find({ role: 'user' }).sort({ createdAt: -1 });
+  if (branch) {
+    const buyerIds = await Order.distinct('user', { branch, user: { $ne: null } });
+    const allowed = new Set(buyerIds.map((id) => String(id)));
+    users = users.filter((user) => allowed.has(String(user._id)));
+  }
   const result = [];
   for (const user of users) {
-    const orders = await Order.countDocuments({ user: user._id, paymentStatus: 'success' });
+    const orders = await Order.countDocuments({ user: user._id, paymentStatus: 'success', ...(branch ? { branch } : {}) });
     result.push({
       id: String(user._id),
       name: user.name,
@@ -312,13 +355,16 @@ async function adminCustomers() {
   return result;
 }
 
-async function createOfflineBill({ customer, phone, items, note }) {
+async function createOfflineBill({ customer, phone, items, note }, admin) {
   if (!items?.length) throw ApiError.badRequest('Scan or enter at least one barcode.');
   const packed = [];
   for (const item of items) {
     const product = await Product.findOne({ 'variants.barcode': item.barcode });
     const variant = product?.variants.find((entry) => entry.barcode === item.barcode);
     if (!product || !variant) throw ApiError.badRequest(`Unknown barcode ${item.barcode}.`);
+    if (admin && !isSuper(admin) && (product.branch || 'srkvibes') !== admin.branch) {
+      throw ApiError.badRequest(`Barcode ${item.barcode} belongs to another branch.`);
+    }
     if (variant.stock < item.qty) throw ApiError.badRequest(`${product.name} (${variant.size}) only has ${variant.stock} left.`);
     packed.push({
       productId: product.slug,
@@ -332,6 +378,15 @@ async function createOfflineBill({ customer, phone, items, note }) {
       price: variant.price,
     });
   }
+  const productBranches = [];
+  for (const item of packed) {
+    const product = await Product.findOne({ slug: item.productId });
+    productBranches.push(product?.branch || 'srkvibes');
+  }
+  const uniqueBranches = [...new Set(productBranches)];
+  if (uniqueBranches.length !== 1) throw ApiError.badRequest('An offline bill can include gifts from one branch only.');
+  const branch = uniqueBranches[0];
+  if (admin) assertBranch(admin, branch);
   for (const item of packed) {
     const product = await Product.findOne({ slug: item.productId });
     const variant = product.variants.id(item.variantId);
@@ -349,6 +404,7 @@ async function createOfflineBill({ customer, phone, items, note }) {
     subtotal,
     total: subtotal,
     date: nowStamp(),
+    branch,
   });
   await Order.create({
     orderNumber: `#${billNumber}`,
@@ -358,6 +414,7 @@ async function createOfflineBill({ customer, phone, items, note }) {
     status: 'Delivered',
     paymentStatus: 'success',
     channel: 'Offline',
+    branch,
     items: packed,
     date: today(),
   });
@@ -371,8 +428,8 @@ async function createOfflineBill({ customer, phone, items, note }) {
   return serializeBill(bill);
 }
 
-async function listBills() {
-  const bills = await OfflineBill.find().sort({ createdAt: -1 });
+async function listBills(admin) {
+  const bills = await OfflineBill.find(orderFilter(admin)).sort({ createdAt: -1 });
   return bills.map(serializeBill);
 }
 
