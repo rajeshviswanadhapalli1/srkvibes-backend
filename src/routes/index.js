@@ -58,6 +58,10 @@ router.get('/branches/:slug', asyncHandler(async (req, res) => {
   res.json({ branch: await branches.getBranch(req.params.slug) });
 }));
 
+router.get('/portfolios', asyncHandler(async (req, res) => {
+  res.json({ portfolios: await commerce.listPortfolios(req.query.branch) });
+}));
+
 router.get('/products', asyncHandler(async (req, res) => {
   res.json({ products: await catalog.listProducts(req.query.branch) });
 }));
@@ -104,6 +108,20 @@ router.post('/orders/:id/utr', authenticate, authorize('user'), asyncHandler(asy
 
 router.get('/orders/mine', authenticate, authorize('user'), asyncHandler(async (req, res) => {
   res.json({ orders: await commerce.myOrders(req.user._id) });
+}));
+
+router.get('/admin/portfolios', authenticate, staff, asyncHandler(async (req, res) => {
+  const branch = req.user.role === 'superadmin' ? req.query.branch : req.user.branch;
+  res.json({ portfolios: await commerce.listPortfolios(branch) });
+}));
+
+router.post('/admin/portfolios', authenticate, staff, upload.portfolioImage, asyncHandler(async (req, res) => {
+  res.status(201).json({ portfolio: await commerce.savePortfolio(req.body || {}, req.file, req.user) });
+}));
+
+router.delete('/admin/portfolios/:id', authenticate, staff, asyncHandler(async (req, res) => {
+  await commerce.deletePortfolio(req.params.id, req.user);
+  res.json({ ok: true });
 }));
 
 router.get('/admin/products', authenticate, staff, asyncHandler(async (req, res) => {

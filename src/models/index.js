@@ -153,6 +153,14 @@ const faqSchema = new mongoose.Schema({
   order: { type: Number, default: 0 },
 }, { timestamps: true });
 
+const portfolioSchema = new mongoose.Schema({
+  title: { type: String, required: true, trim: true },
+  caption: { type: String, default: '' },
+  image: { type: String, default: '' },
+  imagePublicId: { type: String, default: '' },
+  branch: { type: String, required: true, index: true },
+}, { timestamps: true });
+
 const collectionSchema = new mongoose.Schema({
   slug: { type: String, required: true, unique: true },
   title: { type: String, required: true },
@@ -179,5 +187,6 @@ module.exports = {
   Setting: mongoose.model('Setting', settingSchema),
   Faq: mongoose.model('Faq', faqSchema),
   Collection: mongoose.model('Collection', collectionSchema),
+  Portfolio: mongoose.model('Portfolio', portfolioSchema),
   Counter: mongoose.model('Counter', counterSchema),
 };

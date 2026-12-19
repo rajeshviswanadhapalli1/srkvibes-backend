@@ -109,6 +109,16 @@ function serializeBill(bill) {
   };
 }
 
+function serializePortfolio(item) {
+  return {
+    id: String(item._id),
+    title: item.title,
+    caption: item.caption || '',
+    image: item.image || '',
+    branch: item.branch,
+  };
+}
+
 function serializeSettings(setting) {
   return {
     websiteName: setting.websiteName,
@@ -152,6 +162,7 @@ module.exports = {
   serializeOrder,
   serializePayment,
   serializeBill,
+  serializePortfolio,
   serializeSettings,
   today,
   nowStamp,

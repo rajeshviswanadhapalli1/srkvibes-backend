@@ -5,7 +5,7 @@ const { serializeBranch, serializeUser, slugify } = require('../utils/serialize'
 
 const RESERVED = new Set([
   'products', 'cart', 'checkout', 'login', 'account', 'wishlist', 'about', 'contact',
-  'faq', 'privacy', 'terms', 'admin', 'api', 'health',
+  'faq', 'privacy', 'terms', 'admin', 'api', 'health', 'portfolio',
 ]);
 
 function isStaff(user) {

@@ -157,9 +157,9 @@ async function updateVariantStock(productId, variantId, stock, admin) {
 }
 
 async function findByBarcode(code, admin) {
-  const query = String(code || '').trim();
+  const query = String(code || '').trim().replace(/[\r\n\t]/g, '');
   if (!query) return null;
-  const product = await Product.findOne({ 'variants.barcode': new RegExp(`^${query}$`, 'i') });
+  const product = await Product.findOne({ 'variants.barcode': new RegExp(`^${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
   if (!product) return null;
   if (admin && !isSuper(admin) && (product.branch || 'srkvibes') !== admin.branch) return null;
   const variant = product.variants.find((item) => item.barcode.toLowerCase() === query.toLowerCase());

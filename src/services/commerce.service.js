@@ -1,11 +1,11 @@
 const QRCode = require('qrcode');
 const ApiError = require('../utils/ApiError');
 const {
-  Product, CartItem, Wishlist, Order, Payment, OfflineBill, Setting, User, Counter, Faq, Collection,
+  Product, CartItem, Wishlist, Order, Payment, OfflineBill, Setting, User, Counter, Faq, Collection, Portfolio,
 } = require('../models');
 const { listBranches, scopedBranch, assertBranch, isSuper, paymentForBranch } = require('./branch.service');
 const {
-  serializeOrder, serializePayment, serializeBill, serializeSettings, today, nowStamp,
+  serializeOrder, serializePayment, serializeBill, serializeSettings, serializePortfolio, today, nowStamp,
 } = require('../utils/serialize');
 
 async function nextNumber(key, prefix, width) {
@@ -33,7 +33,38 @@ async function getPublicStore() {
     faqs: faqs.map((item) => ({ q: item.q, a: item.a })),
     collections: collections.map((item) => ({ id: item.slug, title: item.title, image: item.image, query: item.query })),
     branches: await listBranches(),
+    portfolios: (await Portfolio.find().sort({ createdAt: -1 })).map(serializePortfolio),
   };
+}
+
+async function listPortfolios(branch) {
+  const filter = branch ? { branch } : {};
+  const items = await Portfolio.find(filter).sort({ createdAt: -1 });
+  return items.map(serializePortfolio);
+}
+
+async function savePortfolio(body, file, admin) {
+  const title = String(body.title || '').trim();
+  if (!title) throw ApiError.badRequest('Portfolio title is required.');
+  if (!file?.path) throw ApiError.badRequest('Upload a portfolio photo.');
+  const branch = isSuper(admin) ? String(body.branch || '').trim() : admin.branch;
+  if (!branch) throw ApiError.badRequest('Choose a branch for this portfolio.');
+  if (!isSuper(admin)) assertBranch(admin, branch);
+  const item = await Portfolio.create({
+    title,
+    caption: String(body.caption || '').trim(),
+    image: file.path,
+    imagePublicId: file.filename,
+    branch,
+  });
+  return serializePortfolio(item);
+}
+
+async function deletePortfolio(id, admin) {
+  const item = await Portfolio.findById(id);
+  if (!item) throw ApiError.notFound('Portfolio photo not found.');
+  assertBranch(admin, item.branch);
+  await item.deleteOne();
 }
 
 async function getCart(userId) {
@@ -374,9 +405,10 @@ async function createOfflineBill({ customer, phone, items, note }, admin) {
   if (!items?.length) throw ApiError.badRequest('Scan or enter at least one barcode.');
   const packed = [];
   for (const item of items) {
-    const product = await Product.findOne({ 'variants.barcode': item.barcode });
-    const variant = product?.variants.find((entry) => entry.barcode === item.barcode);
-    if (!product || !variant) throw ApiError.badRequest(`Unknown barcode ${item.barcode}.`);
+    const barcode = String(item.barcode || '').trim();
+    const product = await Product.findOne({ 'variants.barcode': new RegExp(`^${barcode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+    const variant = product?.variants.find((entry) => entry.barcode.toLowerCase() === barcode.toLowerCase());
+    if (!product || !variant) throw ApiError.badRequest(`Unknown barcode ${barcode}.`);
     if (admin && !isSuper(admin) && (product.branch || 'srkvibes') !== admin.branch) {
       throw ApiError.badRequest(`Barcode ${item.barcode} belongs to another branch.`);
     }
@@ -490,6 +522,9 @@ async function saveStoreImage(field, file) {
 
 module.exports = {
   getPublicStore,
+  listPortfolios,
+  savePortfolio,
+  deletePortfolio,
   getCart,
   addToCart,
   setCartQty,

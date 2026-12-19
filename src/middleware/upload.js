@@ -53,4 +53,5 @@ module.exports = {
   paymentQr: makeUpload('srkvibes/payments')('qr'),
   settingsImage: makeUpload('srkvibes/settings')('image'),
   branchLogo: makeUpload('srkvibes/branches')('logo'),
+  portfolioImage: makeUpload('srkvibes/portfolio')('image'),
 };
