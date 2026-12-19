@@ -23,6 +23,7 @@ async function listCategories() {
 }
 
 async function listProducts(branch) {
+  if (branch === '__none__') return [];
   const filter = branch ? { branch } : {};
   const products = await Product.find(filter).sort({ createdAt: -1 });
   return products.map(serializeProduct);

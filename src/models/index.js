@@ -14,6 +14,10 @@ const branchSchema = new mongoose.Schema({
   name: { type: String, required: true },
   logo: { type: String, default: '' },
   logoPublicId: { type: String, default: '' },
+  upiId: { type: String, default: '' },
+  upiName: { type: String, default: '' },
+  paymentQrUrl: { type: String, default: '' },
+  paymentQrPublicId: { type: String, default: '' },
 }, { timestamps: true });
 
 const refreshTokenSchema = new mongoose.Schema({

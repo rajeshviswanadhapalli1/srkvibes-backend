@@ -13,12 +13,18 @@ function serializeUser(user) {
   };
 }
 
-function serializeBranch(branch) {
-  return {
+function serializeBranch(branch, { payment = false } = {}) {
+  const data = {
     id: branch.slug,
     name: branch.name,
     logo: branch.logo || '',
   };
+  if (payment) {
+    data.upiId = branch.upiId || '';
+    data.upiName = branch.upiName || '';
+    data.paymentQrUrl = branch.paymentQrUrl || '';
+  }
+  return data;
 }
 
 function serializeCategory(category) {

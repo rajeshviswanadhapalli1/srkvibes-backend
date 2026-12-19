@@ -3,7 +3,7 @@ const ApiError = require('../utils/ApiError');
 const {
   Product, CartItem, Wishlist, Order, Payment, OfflineBill, Setting, User, Counter, Faq, Collection,
 } = require('../models');
-const { listBranches, scopedBranch, assertBranch, isSuper } = require('./branch.service');
+const { listBranches, scopedBranch, assertBranch, isSuper, paymentForBranch } = require('./branch.service');
 const {
   serializeOrder, serializePayment, serializeBill, serializeSettings, today, nowStamp,
 } = require('../utils/serialize');
@@ -124,23 +124,35 @@ async function createCheckout(user, address) {
   if (!address?.fullName || !address?.phone || !address?.address || !address?.city || !address?.pincode) {
     throw ApiError.badRequest('Please fill name, phone, address, city and pincode.');
   }
-  const setting = await getSettingsDoc();
-  const upiId = String(setting.upiId || '').trim();
-  if (!upiId && !setting.paymentQrUrl) throw ApiError.badRequest('Add the shop UPI ID in Settings so checkout can fill the payment amount.');
   const items = await cartLines(user._id);
   if (!items.length) throw ApiError.badRequest('Your cart is empty.');
-  if (upiId && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) throw ApiError.badRequest('The shop UPI ID should look like name@bank.');
+  const wanted = String(address.branch || '').trim();
+  const checkoutItems = wanted ? items.filter((item) => (item.branch || 'srkvibes') === wanted) : items;
+  if (!checkoutItems.length) throw ApiError.badRequest('Your cart is empty.');
 
   const groups = new Map();
-  items.forEach((item) => {
+  checkoutItems.forEach((item) => {
     const branch = item.branch || 'srkvibes';
     if (!groups.has(branch)) groups.set(branch, []);
     groups.get(branch).push(item);
   });
 
+  const payByBranch = new Map();
+  for (const branch of groups.keys()) {
+    const pay = await paymentForBranch(branch);
+    if (!pay.upiId && !pay.paymentQrUrl) {
+      throw ApiError.badRequest(`Add the UPI ID for ${pay.name} in that branch admin Settings so checkout can show this branch QR.`);
+    }
+    if (pay.upiId && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(pay.upiId)) {
+      throw ApiError.badRequest(`The UPI ID for ${pay.name} should look like name@bank.`);
+    }
+    payByBranch.set(branch, pay);
+  }
+
   const orders = [];
   const payments = [];
   for (const [branch, branchItems] of groups) {
+    const pay = payByBranch.get(branch);
     const subtotal = branchItems.reduce((sum, item) => sum + item.price * item.qty, 0);
     const shipping = subtotal > 2000 ? 0 : 49;
     const orderNumber = `#${await nextNumber('order', 'SRKV', 4)}`;
@@ -167,13 +179,12 @@ async function createCheckout(user, address) {
       status: 'Pending',
       date: today(),
     });
-    let qrUrl = setting.paymentQrUrl || '';
+    let qrUrl = pay.paymentQrUrl || '';
     let upiUrl = '';
-    if (upiId) {
-      const payee = setting.upiName || setting.websiteName || 'SRK Vibes';
+    if (pay.upiId) {
       const query = [
-        ['pa', upiId],
-        ['pn', payee],
+        ['pa', pay.upiId],
+        ['pn', pay.upiName || pay.name],
         ['am', Number(order.amount).toFixed(2)],
         ['cu', 'INR'],
         ['tn', order.orderNumber.replace('#', '')],
@@ -189,6 +200,7 @@ async function createCheckout(user, address) {
       amount: order.amount,
       orderId: order.orderNumber,
       branch,
+      branchName: pay.name,
     });
   }
   return {
@@ -229,7 +241,10 @@ async function applySuccess(order, paymentId) {
     }
   }
   await Payment.updateOne({ order: updated.orderNumber }, { status: 'Success', method: 'UPI QR', utr: updated.utr || '' });
-  if (updated.user) await CartItem.deleteMany({ user: updated.user });
+  if (updated.user) {
+    const productIds = updated.items.map((item) => item.productId);
+    await CartItem.deleteMany({ user: updated.user, productId: { $in: productIds } });
+  }
   return updated;
 }
 
@@ -441,6 +456,13 @@ async function updateSettings(body) {
   });
   if (body.showPrices != null) setting.showPrices = body.showPrices === true || body.showPrices === 'true';
   await setting.save();
+  if (body.upiId != null || body.upiName != null) {
+    const { Branch } = require('../models');
+    await Branch.updateOne(
+      { slug: 'srkvibes' },
+      { $set: { upiId: setting.upiId || '', upiName: setting.upiName || '' } }
+    );
+  }
   return serializeSettings(setting);
 }
 
@@ -450,6 +472,11 @@ async function savePaymentQr(file) {
   setting.paymentQrUrl = file.path;
   setting.paymentQrPublicId = file.filename;
   await setting.save();
+  const { Branch } = require('../models');
+  await Branch.updateOne(
+    { slug: 'srkvibes' },
+    { $set: { paymentQrUrl: file.path, paymentQrPublicId: file.filename } }
+  );
   return serializeSettings(setting);
 }
 

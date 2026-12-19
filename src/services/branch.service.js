@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const ApiError = require('../utils/ApiError');
-const { Branch, User, Product, Order, OfflineBill } = require('../models');
+const { Branch, User, Product, Order, OfflineBill, Setting } = require('../models');
 const { serializeBranch, serializeUser, slugify } = require('../utils/serialize');
 
 const RESERVED = new Set([
@@ -18,7 +18,7 @@ function isSuper(user) {
 
 function scopedBranch(user) {
   if (!user || isSuper(user)) return '';
-  return user.branch || '';
+  return user.branch || '__none__';
 }
 
 function assertBranch(user, branch) {
@@ -26,15 +26,64 @@ function assertBranch(user, branch) {
   if (!user?.branch || user.branch !== branch) throw ApiError.forbidden('This belongs to another branch.');
 }
 
-async function listBranches() {
+async function listBranches(options) {
   const branches = await Branch.find().sort({ name: 1 });
-  return branches.map(serializeBranch);
+  return branches.map((branch) => serializeBranch(branch, options));
 }
 
-async function getBranch(slug) {
+async function getBranch(slug, options) {
   const branch = await Branch.findOne({ slug });
   if (!branch) throw ApiError.notFound('This branch is not listed.');
-  return serializeBranch(branch);
+  return serializeBranch(branch, options);
+}
+
+function paymentTarget(admin, requested) {
+  if (isSuper(admin)) return String(requested || 'srkvibes').trim() || 'srkvibes';
+  if (!admin?.branch) throw ApiError.forbidden('This admin is not attached to a branch.');
+  if (requested && requested !== admin.branch) throw ApiError.forbidden('This belongs to another branch.');
+  return admin.branch;
+}
+
+async function saveBranchPayment(admin, body, file) {
+  const slug = paymentTarget(admin, body.branch);
+  const branch = await Branch.findOne({ slug });
+  if (!branch) throw ApiError.notFound('Branch not found.');
+  if (body.upiId != null) {
+    const upiId = String(body.upiId || '').trim();
+    if (upiId && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) throw ApiError.badRequest('The UPI ID should look like name@bank.');
+    branch.upiId = upiId;
+  }
+  if (body.upiName != null) branch.upiName = String(body.upiName || '').trim();
+  if (file?.path) {
+    branch.paymentQrUrl = file.path;
+    branch.paymentQrPublicId = file.filename;
+  }
+  await branch.save();
+  if (slug === 'srkvibes') {
+    const setting = await Setting.findOne({ key: 'store' });
+    if (setting) {
+      setting.upiId = branch.upiId;
+      setting.upiName = branch.upiName;
+      if (branch.paymentQrUrl) {
+        setting.paymentQrUrl = branch.paymentQrUrl;
+        setting.paymentQrPublicId = branch.paymentQrPublicId;
+      }
+      await setting.save();
+    }
+  }
+  return serializeBranch(branch, { payment: true });
+}
+
+async function paymentForBranch(slug) {
+  const branch = await Branch.findOne({ slug: slug || 'srkvibes' });
+  const setting = await Setting.findOne({ key: 'store' });
+  const main = !slug || slug === 'srkvibes';
+  return {
+    name: branch?.name || setting?.websiteName || 'SRK Vibes',
+    upiId: String(branch?.upiId || (main ? setting?.upiId : '') || '').trim(),
+    upiName: String(branch?.upiName || (main ? setting?.upiName : '') || branch?.name || setting?.websiteName || 'SRK Vibes').trim(),
+    paymentQrUrl: branch?.paymentQrUrl || (main ? setting?.paymentQrUrl : '') || '',
+  };
 }
 
 async function saveBranch(body, file, existingSlug) {
@@ -66,28 +115,54 @@ async function listAdmins() {
   return admins.map(serializeUser);
 }
 
-async function createAdmin({ name, email, password, branch }) {
+async function createAdmin({ name, email, password, branch, branchName, slug: branchSlug }, file) {
   if (!name || !email || !password) throw ApiError.badRequest('Name, email and password are required.');
   if (String(password).length < 6) throw ApiError.badRequest('Password must be at least 6 characters.');
-  const slug = String(branch || '').trim();
-  const found = await Branch.findOne({ slug });
-  if (!found) throw ApiError.badRequest('Choose a branch for this admin.');
+  const label = String(branchName || branch || '').trim();
+  const slug = slugify(branchSlug || branch || label);
+  if (!label || !slug) throw ApiError.badRequest('Branch name is required.');
+  if (RESERVED.has(slug)) throw ApiError.badRequest('That branch link is reserved.');
+  if (!file?.path) throw ApiError.badRequest('Upload the branch logo.');
   const exists = await User.findOne({ email: String(email).toLowerCase().trim() });
   if (exists) throw ApiError.badRequest('An account with this email already exists.');
+
+  let found = await Branch.findOne({ slug });
+  if (!found) {
+    found = await Branch.create({
+      slug,
+      name: label,
+      logo: file.path,
+      logoPublicId: file.filename,
+    });
+  } else {
+    found.name = label;
+    found.logo = file.path;
+    found.logoPublicId = file.filename;
+    await found.save();
+  }
+
   const user = await User.create({
     name: String(name).trim(),
     email: String(email).toLowerCase().trim(),
     passwordHash: await bcrypt.hash(password, 10),
     role: 'admin',
-    branch: slug,
+    branch: found.slug,
   });
-  return serializeUser(user);
+  return { admin: serializeUser(user), branch: serializeBranch(found) };
 }
 
 async function ensureBranches() {
   let main = await Branch.findOne({ slug: 'srkvibes' });
   if (!main) {
     main = await Branch.create({ slug: 'srkvibes', name: 'SRK Vibes' });
+  }
+  const setting = await Setting.findOne({ key: 'store' });
+  if (setting && !main.upiId && setting.upiId) {
+    main.upiId = setting.upiId;
+    main.upiName = setting.upiName || main.name;
+    main.paymentQrUrl = setting.paymentQrUrl || '';
+    main.paymentQrPublicId = setting.paymentQrPublicId || '';
+    await main.save();
   }
   await Product.updateMany(
     { $or: [{ branch: { $exists: false } }, { branch: '' }, { branch: null }] },
@@ -115,6 +190,8 @@ module.exports = {
   listBranches,
   getBranch,
   saveBranch,
+  saveBranchPayment,
+  paymentForBranch,
   listAdmins,
   createAdmin,
   ensureBranches,

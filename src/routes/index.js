@@ -107,7 +107,7 @@ router.get('/orders/mine', authenticate, authorize('user'), asyncHandler(async (
 }));
 
 router.get('/admin/products', authenticate, staff, asyncHandler(async (req, res) => {
-  const branch = req.user.role === 'superadmin' ? req.query.branch : req.user.branch;
+  const branch = req.user.role === 'superadmin' ? req.query.branch : (req.user.branch || '__none__');
   res.json({ products: await catalog.listProducts(branch) });
 }));
 
@@ -186,8 +186,16 @@ router.put('/admin/settings/hero', authenticate, superOnly, upload.settingsImage
 }));
 
 router.get('/admin/branches', authenticate, staff, asyncHandler(async (req, res) => {
-  const all = await branches.listBranches();
+  const all = await branches.listBranches({ payment: true });
   res.json({ branches: req.user.role === 'superadmin' ? all : all.filter((item) => item.id === req.user.branch) });
+}));
+
+router.put('/admin/branch-payment', authenticate, staff, asyncHandler(async (req, res) => {
+  res.json({ branch: await branches.saveBranchPayment(req.user, req.body || {}) });
+}));
+
+router.put('/admin/branch-payment-qr', authenticate, staff, upload.paymentQr, asyncHandler(async (req, res) => {
+  res.json({ branch: await branches.saveBranchPayment(req.user, req.body || {}, req.file) });
 }));
 
 router.post('/admin/branches', authenticate, superOnly, upload.branchLogo, asyncHandler(async (req, res) => {
@@ -206,8 +214,8 @@ router.get('/admin/admins', authenticate, superOnly, asyncHandler(async (req, re
   res.json({ admins: await branches.listAdmins() });
 }));
 
-router.post('/admin/admins', authenticate, superOnly, asyncHandler(async (req, res) => {
-  res.status(201).json({ admin: await branches.createAdmin(req.body || {}) });
+router.post('/admin/admins', authenticate, superOnly, upload.branchLogo, asyncHandler(async (req, res) => {
+  res.status(201).json(await branches.createAdmin(req.body || {}, req.file));
 }));
 
 module.exports = router;
