@@ -5,8 +5,10 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   phone: { type: String, default: '' },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['user', 'admin', 'superadmin'], default: 'user' },
+  role: { type: String, enum: ['user', 'admin', 'superadmin', 'assistant'], default: 'user' },
   branch: { type: String, default: '', index: true },
+  menus: { type: [String], default: [] },
+  stockManage: { type: Boolean, default: false },
 }, { timestamps: true });
 
 const branchSchema = new mongoose.Schema({
@@ -23,7 +25,7 @@ const branchSchema = new mongoose.Schema({
 const refreshTokenSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   tokenHash: { type: String, required: true, unique: true },
-  role: { type: String, enum: ['user', 'admin', 'superadmin'], required: true },
+  role: { type: String, enum: ['user', 'admin', 'superadmin', 'assistant'], required: true },
   expiresAt: { type: Date, required: true },
   revokedAt: { type: Date, default: null },
 }, { timestamps: true });
@@ -46,6 +48,7 @@ const variantSchema = new mongoose.Schema({
   mrp: { type: Number, required: true },
   stock: { type: Number, required: true, min: 0 },
   barcode: { type: String, required: true, unique: true },
+  staffCode: { type: String, default: '' },
 }, { _id: true });
 
 const productSchema = new mongoose.Schema({
@@ -122,10 +125,34 @@ const offlineBillSchema = new mongoose.Schema({
   note: { type: String, default: '' },
   items: { type: [orderItemSchema], default: [] },
   subtotal: { type: Number, required: true },
+  givenPrice: { type: Number, default: 0 },
+  discount: { type: Number, default: 0 },
   total: { type: Number, required: true },
   date: { type: String, required: true },
   channel: { type: String, default: 'Offline' },
+  kind: { type: String, default: 'sale' },
+  customOrder: { type: String, default: '' },
   branch: { type: String, default: 'srkvibes', index: true },
+}, { timestamps: true });
+
+const customOrderSchema = new mongoose.Schema({
+  orderNumber: { type: String, required: true, unique: true },
+  customer: { type: String, required: true, trim: true },
+  phone: { type: String, default: '' },
+  itemName: { type: String, required: true, trim: true },
+  category: { type: String, default: '' },
+  image: { type: String, default: '' },
+  imagePublicId: { type: String, default: '' },
+  details: { type: String, default: '' },
+  total: { type: Number, required: true },
+  advance: { type: Number, required: true },
+  remaining: { type: Number, required: true },
+  dueDate: { type: String, required: true, index: true },
+  status: { type: String, enum: ['Booked', 'Ready', 'Delivered'], default: 'Booked' },
+  advanceBill: { type: String, default: '' },
+  balanceBill: { type: String, default: '' },
+  branch: { type: String, default: 'srkvibes', index: true },
+  note: { type: String, default: '' },
 }, { timestamps: true });
 
 const settingSchema = new mongoose.Schema({
@@ -184,6 +211,7 @@ module.exports = {
   Order: mongoose.model('Order', orderSchema),
   Payment: mongoose.model('Payment', paymentSchema),
   OfflineBill: mongoose.model('OfflineBill', offlineBillSchema),
+  CustomOrder: mongoose.model('CustomOrder', customOrderSchema),
   Setting: mongoose.model('Setting', settingSchema),
   Faq: mongoose.model('Faq', faqSchema),
   Collection: mongoose.model('Collection', collectionSchema),

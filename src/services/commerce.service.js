@@ -3,10 +3,11 @@ const ApiError = require('../utils/ApiError');
 const {
   Product, CartItem, Wishlist, Order, Payment, OfflineBill, Setting, User, Counter, Faq, Collection, Portfolio,
 } = require('../models');
-const { listBranches, scopedBranch, assertBranch, isSuper, paymentForBranch } = require('./branch.service');
+const { listBranches, scopedBranch, assertBranch, seesAllBranches, paymentForBranch } = require('./branch.service');
 const {
-  serializeOrder, serializePayment, serializeBill, serializeSettings, serializePortfolio, today, nowStamp,
+  serializeOrder, serializePayment, serializeBill, serializeSettings, serializePortfolio, serializeProduct, today, nowStamp,
 } = require('../utils/serialize');
+const { pageParams, pageResult, escapeRegex } = require('../utils/page');
 
 async function nextNumber(key, prefix, width) {
   const counter = await Counter.findOneAndUpdate(
@@ -37,19 +38,23 @@ async function getPublicStore() {
   };
 }
 
-async function listPortfolios(branch) {
+async function listPortfolios(branch, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 24 });
   const filter = branch ? { branch } : {};
-  const items = await Portfolio.find(filter).sort({ createdAt: -1 });
-  return items.map(serializePortfolio);
+  const [items, total] = await Promise.all([
+    Portfolio.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Portfolio.countDocuments(filter),
+  ]);
+  return pageResult(items.map(serializePortfolio), total, skip, limit);
 }
 
 async function savePortfolio(body, file, admin) {
   const title = String(body.title || '').trim();
   if (!title) throw ApiError.badRequest('Portfolio title is required.');
   if (!file?.path) throw ApiError.badRequest('Upload a portfolio photo.');
-  const branch = isSuper(admin) ? String(body.branch || '').trim() : admin.branch;
+  const branch = seesAllBranches(admin) ? String(body.branch || '').trim() : admin.branch;
   if (!branch) throw ApiError.badRequest('Choose a branch for this portfolio.');
-  if (!isSuper(admin)) assertBranch(admin, branch);
+  if (!seesAllBranches(admin)) assertBranch(admin, branch);
   const item = await Portfolio.create({
     title,
     caption: String(body.caption || '').trim(),
@@ -69,7 +74,22 @@ async function deletePortfolio(id, admin) {
 
 async function getCart(userId) {
   const items = await CartItem.find({ user: userId });
-  return items.map((item) => ({ productId: item.productId, variantId: item.variantId, qty: item.qty }));
+  const lines = [];
+  for (const item of items) {
+    const product = await Product.findOne({ slug: item.productId });
+    const variant = product?.variants?.id(item.variantId) || product?.variants?.find((entry) => entry.barcode === item.variantId);
+    if (!product || !variant) continue;
+    const serialized = serializeProduct(product);
+    lines.push({
+      productId: item.productId,
+      variantId: item.variantId,
+      qty: item.qty,
+      branch: product.branch || 'srkvibes',
+      product: serialized,
+      variant: serialized.variants.find((entry) => entry.id === String(variant._id) || entry.barcode === variant.barcode),
+    });
+  }
+  return lines;
 }
 
 async function findVariant(productId, variantId) {
@@ -118,6 +138,18 @@ async function clearCart(userId) {
 async function getWishlist(userId) {
   const items = await Wishlist.find({ user: userId });
   return items.map((item) => item.productId);
+}
+
+async function wishlistProducts(userId, query = {}) {
+  const ids = await getWishlist(userId);
+  const { skip, limit } = pageParams(query, { defaultLimit: 24 });
+  const filter = { slug: { $in: ids } };
+  if (query.branch) filter.branch = String(query.branch);
+  const [products, total] = await Promise.all([
+    Product.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Product.countDocuments(filter),
+  ]);
+  return { wishlist: ids, ...pageResult(products.map((product) => serializeProduct(product)), total, skip, limit) };
 }
 
 async function toggleWishlist(userId, productId) {
@@ -343,9 +375,15 @@ async function confirmQrPayment(orderId, received, shopUtr, paidAmount, admin) {
   return { ok: false, order: serializeOrder(failed) };
 }
 
-async function myOrders(userId) {
-  const orders = await Order.find({ user: userId }).sort({ createdAt: -1 });
-  return orders.map(serializeOrder);
+async function myOrders(userId, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 40 });
+  const filter = { user: userId };
+  if (query.branch) filter.branch = String(query.branch);
+  const [orders, total] = await Promise.all([
+    Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Order.countDocuments(filter),
+  ]);
+  return pageResult(orders.map(serializeOrder), total, skip, limit);
 }
 
 function orderFilter(admin) {
@@ -353,9 +391,20 @@ function orderFilter(admin) {
   return branch ? { branch } : {};
 }
 
-async function adminOrders(admin) {
-  const orders = await Order.find(orderFilter(admin)).sort({ createdAt: -1 });
-  return orders.map(serializeOrder);
+async function adminOrders(admin, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 40 });
+  const filter = { ...orderFilter(admin) };
+  if (query.channel && query.channel !== 'All') filter.channel = String(query.channel);
+  const q = String(query.q || '').trim();
+  if (q) {
+    const safe = new RegExp(escapeRegex(q), 'i');
+    filter.$or = [{ orderNumber: safe }, { customer: safe }, { phone: safe }];
+  }
+  const [orders, total] = await Promise.all([
+    Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Order.countDocuments(filter),
+  ]);
+  return pageResult(orders.map(serializeOrder), total, skip, limit);
 }
 
 async function updateOrderStatus(id, status, admin) {
@@ -367,30 +416,47 @@ async function updateOrderStatus(id, status, admin) {
   return serializeOrder(existing);
 }
 
-async function adminPayments(admin) {
+async function adminPayments(admin, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 40 });
   const branch = scopedBranch(admin);
-  if (!branch) {
-    const payments = await Payment.find().sort({ createdAt: -1 });
-    return payments.map(serializePayment);
+  const filter = {};
+  if (branch) {
+    const orders = await Order.find({ branch }).select('orderNumber');
+    filter.order = { $in: orders.map((order) => order.orderNumber) };
   }
-  const orders = await Order.find({ branch }).select('orderNumber');
-  const ids = orders.map((order) => order.orderNumber);
-  const payments = await Payment.find({ order: { $in: ids } }).sort({ createdAt: -1 });
-  return payments.map(serializePayment);
+  const q = String(query.q || '').trim();
+  if (q) {
+    const safe = new RegExp(escapeRegex(q), 'i');
+    filter.$or = [{ order: safe }, { utr: safe }];
+  }
+  const [payments, total] = await Promise.all([
+    Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Payment.countDocuments(filter),
+  ]);
+  return pageResult(payments.map(serializePayment), total, skip, limit);
 }
 
-async function adminCustomers(admin) {
+async function adminCustomers(admin, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 40 });
   const branch = scopedBranch(admin);
-  let users = await User.find({ role: 'user' }).sort({ createdAt: -1 });
+  const filter = { role: 'user' };
   if (branch) {
     const buyerIds = await Order.distinct('user', { branch, user: { $ne: null } });
-    const allowed = new Set(buyerIds.map((id) => String(id)));
-    users = users.filter((user) => allowed.has(String(user._id)));
+    filter._id = { $in: buyerIds };
   }
-  const result = [];
+  const q = String(query.q || '').trim();
+  if (q) {
+    const safe = new RegExp(escapeRegex(q), 'i');
+    filter.$or = [{ name: safe }, { email: safe }, { phone: safe }];
+  }
+  const [users, total] = await Promise.all([
+    User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    User.countDocuments(filter),
+  ]);
+  const items = [];
   for (const user of users) {
     const orders = await Order.countDocuments({ user: user._id, paymentStatus: 'success', ...(branch ? { branch } : {}) });
-    result.push({
+    items.push({
       id: String(user._id),
       name: user.name,
       email: user.email,
@@ -398,18 +464,71 @@ async function adminCustomers(admin) {
       orders,
     });
   }
-  return result;
+  return pageResult(items, total, skip, limit);
 }
 
-async function createOfflineBill({ customer, phone, items, note }, admin) {
+function billAmounts(subtotal, givenPrice) {
+  const actual = Math.round(Number(subtotal) * 100) / 100;
+  const given = givenPrice == null || givenPrice === '' ? actual : Math.round(Number(givenPrice) * 100) / 100;
+  if (!Number.isFinite(given) || given < 0) throw ApiError.badRequest('Enter the given price.');
+  if (given > actual) throw ApiError.badRequest('Given price cannot be more than the actual amount.');
+  return { subtotal: actual, givenPrice: given, discount: Math.round((actual - given) * 100) / 100, total: given };
+}
+
+async function saveBillRecord({ customer, phone, note, items, amounts, branch, kind = 'sale', customOrder = '' }) {
+  const billNumber = await nextNumber('bill', 'OFF', 4);
+  const bill = await OfflineBill.create({
+    billNumber,
+    customer: customer || 'Walk-in',
+    phone: phone || '',
+    note: note || '',
+    items,
+    subtotal: amounts.subtotal,
+    givenPrice: amounts.givenPrice,
+    discount: amounts.discount,
+    total: amounts.total,
+    date: nowStamp(),
+    kind,
+    customOrder,
+    branch,
+  });
+  await Order.create({
+    orderNumber: `#${billNumber}`,
+    customer: bill.customer,
+    phone: bill.phone,
+    amount: bill.total,
+    status: 'Delivered',
+    paymentStatus: 'success',
+    channel: 'Offline',
+    branch,
+    items,
+    date: today(),
+  });
+  await Payment.create({
+    order: `#${billNumber}`,
+    amount: bill.total,
+    method: 'Cash',
+    status: 'Success',
+    date: today(),
+  });
+  return serializeBill(bill);
+}
+
+async function createOfflineBill({ customer, phone, items, note, givenPrice }, admin) {
   if (!items?.length) throw ApiError.badRequest('Scan or enter at least one barcode.');
   const packed = [];
   for (const item of items) {
     const barcode = String(item.barcode || '').trim();
-    const product = await Product.findOne({ 'variants.barcode': new RegExp(`^${barcode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-    const variant = product?.variants.find((entry) => entry.barcode.toLowerCase() === barcode.toLowerCase());
+    const safe = barcode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const product = await Product.findOne({
+      $or: [
+        { 'variants.barcode': new RegExp(`^${safe}$`, 'i') },
+        { 'variants.staffCode': barcode },
+      ],
+    });
+    const variant = product?.variants.find((entry) => entry.barcode.toLowerCase() === barcode.toLowerCase() || entry.staffCode === barcode);
     if (!product || !variant) throw ApiError.badRequest(`Unknown barcode ${barcode}.`);
-    if (admin && !isSuper(admin) && (product.branch || 'srkvibes') !== admin.branch) {
+    if (admin && !seesAllBranches(admin) && (product.branch || 'srkvibes') !== admin.branch) {
       throw ApiError.badRequest(`Barcode ${item.barcode} belongs to another branch.`);
     }
     if (variant.stock < item.qty) throw ApiError.badRequest(`${product.name} (${variant.size}) only has ${variant.stock} left.`);
@@ -441,43 +560,58 @@ async function createOfflineBill({ customer, phone, items, note }, admin) {
     await product.save();
   }
   const subtotal = packed.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const billNumber = await nextNumber('bill', 'OFF', 4);
-  const bill = await OfflineBill.create({
-    billNumber,
-    customer: customer || 'Walk-in',
-    phone: phone || '',
-    note: note || '',
+  return saveBillRecord({
+    customer,
+    phone,
+    note,
     items: packed,
-    subtotal,
-    total: subtotal,
-    date: nowStamp(),
+    amounts: billAmounts(subtotal, givenPrice),
     branch,
   });
-  await Order.create({
-    orderNumber: `#${billNumber}`,
-    customer: bill.customer,
-    phone: bill.phone,
-    amount: bill.total,
-    status: 'Delivered',
-    paymentStatus: 'success',
-    channel: 'Offline',
-    branch,
-    items: packed,
-    date: today(),
-  });
-  await Payment.create({
-    order: `#${billNumber}`,
-    amount: bill.total,
-    method: 'Cash',
-    status: 'Success',
-    date: today(),
-  });
-  return serializeBill(bill);
 }
 
-async function listBills(admin) {
-  const bills = await OfflineBill.find(orderFilter(admin)).sort({ createdAt: -1 });
-  return bills.map(serializeBill);
+async function listBills(admin, query = {}) {
+  const { skip, limit } = pageParams(query, { defaultLimit: 40 });
+  const filter = { ...orderFilter(admin) };
+  const q = String(query.q || '').trim();
+  if (q) {
+    const safe = new RegExp(escapeRegex(q), 'i');
+    filter.$or = [{ billNumber: safe }, { customer: safe }, { phone: safe }];
+  }
+  const [bills, total] = await Promise.all([
+    OfflineBill.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    OfflineBill.countDocuments(filter),
+  ]);
+  return pageResult(bills.map(serializeBill), total, skip, limit);
+}
+
+async function adminSummary(admin) {
+  const branch = scopedBranch(admin);
+  const orderMatch = branch ? { branch } : {};
+  const productMatch = branch && branch !== '__none__' ? { branch } : (branch === '__none__' ? { slug: '__none__' } : {});
+  const [products, inStock, orders, customers, bills, revenueRows, recent] = await Promise.all([
+    Product.countDocuments(productMatch),
+    Product.countDocuments({ ...productMatch, 'variants.stock': { $gt: 0 } }),
+    Order.countDocuments(orderMatch),
+    branch
+      ? Order.distinct('user', { branch, user: { $ne: null } }).then((ids) => ids.length)
+      : User.countDocuments({ role: 'user' }),
+    OfflineBill.countDocuments(orderMatch),
+    Order.aggregate([
+      { $match: { ...orderMatch, paymentStatus: 'success' } },
+      { $group: { _id: null, revenue: { $sum: '$amount' } } },
+    ]),
+    Order.find(orderMatch).sort({ createdAt: -1 }).limit(5),
+  ]);
+  return {
+    products,
+    inStock,
+    orders,
+    customers,
+    bills,
+    revenue: revenueRows[0]?.revenue || 0,
+    recentOrders: recent.map(serializeOrder),
+  };
 }
 
 async function updateSettings(body) {
@@ -530,6 +664,7 @@ module.exports = {
   setCartQty,
   clearCart,
   getWishlist,
+  wishlistProducts,
   toggleWishlist,
   createCheckout,
   paymentStatus,
@@ -541,7 +676,10 @@ module.exports = {
   adminPayments,
   adminCustomers,
   createOfflineBill,
+  saveBillRecord,
+  billAmounts,
   listBills,
+  adminSummary,
   updateSettings,
   savePaymentQr,
   saveStoreImage,

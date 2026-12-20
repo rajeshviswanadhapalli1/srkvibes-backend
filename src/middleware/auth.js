@@ -30,4 +30,26 @@ function authorize(...roles) {
   };
 }
 
-module.exports = { authenticate, authorize };
+function requireMenu(menu) {
+  return (req, res, next) => {
+    if (req.user?.role !== 'assistant') {
+      next();
+      return;
+    }
+    if (menu === 'dashboard' || (req.user.menus || []).includes(menu)) {
+      next();
+      return;
+    }
+    next(ApiError.forbidden('This screen is not given to this assistant super admin.'));
+  };
+}
+
+function requireStock(req, res, next) {
+  if (req.user?.role === 'assistant' && !req.user.stockManage) {
+    next(ApiError.forbidden('Stock manage is turned off for this assistant super admin.'));
+    return;
+  }
+  next();
+}
+
+module.exports = { authenticate, authorize, requireMenu, requireStock };

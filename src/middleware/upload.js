@@ -54,4 +54,5 @@ module.exports = {
   settingsImage: makeUpload('srkvibes/settings')('image'),
   branchLogo: makeUpload('srkvibes/branches')('logo'),
   portfolioImage: makeUpload('srkvibes/portfolio')('image'),
+  customSample: makeUpload('srkvibes/custom')('image'),
 };

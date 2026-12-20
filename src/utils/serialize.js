@@ -10,6 +10,8 @@ function serializeUser(user) {
     phone: user.phone || '',
     role: user.role,
     branch: user.branch || '',
+    menus: user.role === 'assistant' ? (user.menus || []) : [],
+    stockManage: user.role === 'assistant' ? Boolean(user.stockManage) : true,
   };
 }
 
@@ -38,17 +40,21 @@ function serializeCategory(category) {
   };
 }
 
-function serializeProduct(product) {
-  const variants = (product.variants || []).map((variant) => ({
-    id: String(variant._id),
-    size: variant.size,
-    color: variant.color,
-    hex: variant.hex,
-    price: variant.price,
-    mrp: variant.mrp,
-    stock: variant.stock,
-    barcode: variant.barcode,
-  }));
+function serializeProduct(product, { staff = false } = {}) {
+  const variants = (product.variants || []).map((variant) => {
+    const row = {
+      id: String(variant._id),
+      size: variant.size,
+      color: variant.color,
+      hex: variant.hex,
+      price: variant.price,
+      mrp: variant.mrp,
+      stock: variant.stock,
+      barcode: variant.barcode,
+    };
+    if (staff) row.staffCode = variant.staffCode || '';
+    return row;
+  });
   return {
     id: product.slug,
     name: product.name,
@@ -101,11 +107,36 @@ function serializeBill(bill) {
     phone: bill.phone || '',
     items: bill.items || [],
     subtotal: bill.subtotal,
+    givenPrice: bill.givenPrice || bill.total,
+    discount: bill.discount || 0,
     total: bill.total,
     note: bill.note || '',
     date: bill.date,
     channel: 'Offline',
+    kind: bill.kind || 'sale',
+    customOrder: bill.customOrder || '',
     branch: bill.branch || 'srkvibes',
+  };
+}
+
+function serializeCustomOrder(order) {
+  return {
+    id: order.orderNumber,
+    customer: order.customer,
+    phone: order.phone || '',
+    itemName: order.itemName,
+    category: order.category || '',
+    image: order.image || '',
+    details: order.details || '',
+    total: order.total,
+    advance: order.advance,
+    remaining: order.remaining,
+    dueDate: order.dueDate,
+    status: order.status,
+    advanceBill: order.advanceBill || '',
+    balanceBill: order.balanceBill || '',
+    branch: order.branch || 'srkvibes',
+    note: order.note || '',
   };
 }
 
@@ -162,6 +193,7 @@ module.exports = {
   serializeOrder,
   serializePayment,
   serializeBill,
+  serializeCustomOrder,
   serializePortfolio,
   serializeSettings,
   today,

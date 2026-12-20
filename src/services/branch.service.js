@@ -9,20 +9,30 @@ const RESERVED = new Set([
 ]);
 
 function isStaff(user) {
-  return user?.role === 'admin' || user?.role === 'superadmin';
+  return user?.role === 'admin' || user?.role === 'superadmin' || user?.role === 'assistant';
 }
 
 function isSuper(user) {
   return user?.role === 'superadmin';
 }
 
+function seesAllBranches(user) {
+  return user?.role === 'superadmin' || user?.role === 'assistant';
+}
+
+function canManageStock(user) {
+  if (!user) return false;
+  if (user.role === 'assistant') return Boolean(user.stockManage);
+  return user.role === 'admin' || user.role === 'superadmin';
+}
+
 function scopedBranch(user) {
-  if (!user || isSuper(user)) return '';
+  if (!user || seesAllBranches(user)) return '';
   return user.branch || '__none__';
 }
 
 function assertBranch(user, branch) {
-  if (isSuper(user)) return;
+  if (seesAllBranches(user)) return;
   if (!user?.branch || user.branch !== branch) throw ApiError.forbidden('This belongs to another branch.');
 }
 
@@ -38,7 +48,7 @@ async function getBranch(slug, options) {
 }
 
 function paymentTarget(admin, requested) {
-  if (isSuper(admin)) return String(requested || 'srkvibes').trim() || 'srkvibes';
+  if (seesAllBranches(admin)) return String(requested || 'srkvibes').trim() || 'srkvibes';
   if (!admin?.branch) throw ApiError.forbidden('This admin is not attached to a branch.');
   if (requested && requested !== admin.branch) throw ApiError.forbidden('This belongs to another branch.');
   return admin.branch;
@@ -110,9 +120,66 @@ async function saveBranch(body, file, existingSlug) {
   return serializeBranch(branch);
 }
 
+const ASSISTANT_MENUS = [
+  'dashboard', 'products', 'portfolio', 'categories', 'orders', 'customers', 'payments',
+  'barcodes', 'offline-bill', 'offline-bills', 'custom-products',
+];
+
+function cleanMenus(menus) {
+  const list = Array.isArray(menus) ? menus : [];
+  return [...new Set(list.map((item) => String(item)).filter((item) => ASSISTANT_MENUS.includes(item)))];
+}
+
 async function listAdmins() {
-  const admins = await User.find({ role: { $in: ['admin', 'superadmin'] } }).sort({ createdAt: -1 });
+  const admins = await User.find({ role: { $in: ['admin', 'superadmin', 'assistant'] } }).sort({ createdAt: -1 });
   return admins.map(serializeUser);
+}
+
+async function listAssistants() {
+  const assistants = await User.find({ role: 'assistant' }).sort({ createdAt: -1 });
+  return assistants.map(serializeUser);
+}
+
+async function createAssistant({ name, email, password, menus, stockManage }) {
+  if (!name || !email || !password) throw ApiError.badRequest('Name, email and password are required.');
+  if (String(password).length < 6) throw ApiError.badRequest('Password must be at least 6 characters.');
+  const chosen = cleanMenus(menus);
+  if (!chosen.length) throw ApiError.badRequest('Choose at least one menu for this assistant.');
+  const exists = await User.findOne({ email: String(email).toLowerCase().trim() });
+  if (exists) throw ApiError.badRequest('An account with this email already exists.');
+  const user = await User.create({
+    name: String(name).trim(),
+    email: String(email).toLowerCase().trim(),
+    passwordHash: await bcrypt.hash(password, 10),
+    role: 'assistant',
+    menus: chosen.includes('dashboard') ? chosen : ['dashboard', ...chosen],
+    stockManage: stockManage === true || stockManage === 'true',
+  });
+  return serializeUser(user);
+}
+
+async function updateAssistant(id, { name, password, menus, stockManage }) {
+  const user = await User.findById(id);
+  if (!user || user.role !== 'assistant') throw ApiError.notFound('Assistant super admin not found.');
+  if (name != null) user.name = String(name).trim() || user.name;
+  if (password) {
+    if (String(password).length < 6) throw ApiError.badRequest('Password must be at least 6 characters.');
+    user.passwordHash = await bcrypt.hash(password, 10);
+  }
+  if (menus != null) {
+    const chosen = cleanMenus(menus);
+    if (!chosen.length) throw ApiError.badRequest('Choose at least one menu for this assistant.');
+    user.menus = chosen.includes('dashboard') ? chosen : ['dashboard', ...chosen];
+  }
+  if (stockManage != null) user.stockManage = stockManage === true || stockManage === 'true';
+  await user.save();
+  return serializeUser(user);
+}
+
+async function deleteAssistant(id) {
+  const user = await User.findById(id);
+  if (!user || user.role !== 'assistant') throw ApiError.notFound('Assistant super admin not found.');
+  await user.deleteOne();
 }
 
 async function createAdmin({ name, email, password, branch, branchName, slug: branchSlug }, file) {
@@ -185,6 +252,8 @@ async function ensureBranches() {
 module.exports = {
   isStaff,
   isSuper,
+  seesAllBranches,
+  canManageStock,
   scopedBranch,
   assertBranch,
   listBranches,
@@ -194,5 +263,10 @@ module.exports = {
   paymentForBranch,
   listAdmins,
   createAdmin,
+  listAssistants,
+  createAssistant,
+  updateAssistant,
+  deleteAssistant,
+  ASSISTANT_MENUS,
   ensureBranches,
 };
