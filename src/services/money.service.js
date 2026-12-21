@@ -20,6 +20,55 @@ function methodLabel(value) {
   return String(value || '').toUpperCase().includes('UPI') ? 'UPI' : 'Cash';
 }
 
+function itemLines(items = []) {
+  return (items || []).map((item) => {
+    const qty = Number(item.qty) || 0;
+    const price = money(item.price);
+    return {
+      name: item.name || '',
+      category: item.category || '',
+      size: item.size || '',
+      color: item.color || '',
+      barcode: item.barcode || '',
+      qty,
+      price,
+      lineTotal: money(price * qty),
+    };
+  });
+}
+
+function itemsText(items = []) {
+  return itemLines(items).map((item) => {
+    const bits = [item.name, item.size, item.color].filter(Boolean);
+    return `${bits.join(' · ')} x${item.qty} @ ${item.price}`;
+  }).join('; ');
+}
+
+function addressText(address = {}) {
+  return [address.fullName, address.phone, address.email, address.address, address.city, address.pincode]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+function kindLabel(value) {
+  if (value === 'custom-advance') return 'Custom advance';
+  if (value === 'custom-balance') return 'Custom balance';
+  return 'Sale';
+}
+
+function styleHeader(sheet) {
+  sheet.getRow(1).font = { bold: true };
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+}
+
+function moneyColumns(sheet, keys) {
+  keys.forEach((key) => {
+    const column = sheet.getColumn(key);
+    if (column) column.numFmt = '#,##0.00';
+  });
+}
+
 async function listBillRows(admin, query = {}) {
   const range = rangeFor(query.period, query.period === 'month' ? query.month : query.date);
   const filter = {
@@ -36,30 +85,66 @@ async function listBillRows(admin, query = {}) {
     : [];
   const paymentByOrder = new Map(payments.map((payment) => [payment.order, payment]));
   const rows = [
-    ...orders.map((order) => ({
-      id: order.orderNumber,
-      date: istStamp(order.createdAt),
-      day: istDay(order.createdAt),
-      channel: 'Online',
-      customer: order.customer,
-      phone: order.phone || '',
-      amount: money(order.amount),
-      paymentMethod: methodLabel(paymentByOrder.get(order.orderNumber)?.method || 'UPI'),
-      branch: order.branch || 'srkvibes',
-      items: (order.items || []).map((item) => `${item.name} x${item.qty}`).join(', '),
-    })),
-    ...bills.map((bill) => ({
-      id: bill.billNumber,
-      date: bill.date || istStamp(bill.createdAt),
-      day: istDay(bill.createdAt),
-      channel: 'Offline',
-      customer: bill.customer,
-      phone: bill.phone || '',
-      amount: money(bill.total),
-      paymentMethod: bill.paymentMethod === 'UPI' ? 'UPI' : 'Cash',
-      branch: bill.branch || 'srkvibes',
-      items: (bill.items || []).map((item) => `${item.name} x${item.qty}`).join(', '),
-    })),
+    ...orders.map((order) => {
+      const payment = paymentByOrder.get(order.orderNumber);
+      const shipping = money(order.shipping);
+      const amount = money(order.amount);
+      const lines = itemLines(order.items);
+      return {
+        id: order.orderNumber,
+        date: istStamp(order.createdAt),
+        day: istDay(order.createdAt),
+        channel: 'Online',
+        kind: 'Sale',
+        customOrder: '',
+        customer: order.customer,
+        email: order.email || order.address?.email || '',
+        phone: order.phone || '',
+        paymentMethod: methodLabel(payment?.method || 'UPI'),
+        utr: payment?.utr || order.utr || '',
+        status: order.status || '',
+        paymentStatus: order.paymentStatus || '',
+        subtotal: money(amount - shipping),
+        givenPrice: money(amount - shipping),
+        discount: 0,
+        shipping,
+        amount,
+        branch: order.branch || 'srkvibes',
+        address: addressText(order.address),
+        note: '',
+        items: itemsText(order.items),
+        itemLines: lines,
+      };
+    }),
+    ...bills.map((bill) => {
+      const amount = money(bill.total);
+      const lines = itemLines(bill.items);
+      return {
+        id: bill.billNumber,
+        date: bill.date || istStamp(bill.createdAt),
+        day: istDay(bill.createdAt),
+        channel: 'Offline',
+        kind: kindLabel(bill.kind),
+        customOrder: bill.customOrder || '',
+        customer: bill.customer,
+        email: '',
+        phone: bill.phone || '',
+        paymentMethod: bill.paymentMethod === 'UPI' ? 'UPI' : 'Cash',
+        utr: '',
+        status: 'Delivered',
+        paymentStatus: 'success',
+        subtotal: money(bill.subtotal || amount),
+        givenPrice: money(bill.givenPrice || amount),
+        discount: money(bill.discount),
+        shipping: 0,
+        amount,
+        branch: bill.branch || 'srkvibes',
+        address: '',
+        note: bill.note || '',
+        items: itemsText(bill.items),
+        itemLines: lines,
+      };
+    }),
   ].sort((a, b) => String(b.day).localeCompare(String(a.day)) || String(b.id).localeCompare(String(a.id)));
 
   const summary = rows.reduce((acc, row) => {
@@ -92,6 +177,7 @@ async function billsReport(admin, query = {}) {
 
 async function billsWorkbook(admin, query = {}) {
   const { range, rows, summary } = await listBillRows(admin, query);
+  const channel = String(query.channel || 'all').toLowerCase();
   const book = new ExcelJS.Workbook();
   book.creator = 'SRK Vibes';
   const summarySheet = book.addWorksheet('Summary');
@@ -102,6 +188,7 @@ async function billsWorkbook(admin, query = {}) {
   summarySheet.addRows([
     { item: 'Period', value: range.period === 'month' ? 'Month' : 'Day' },
     { item: 'Date', value: range.value },
+    { item: 'Channel', value: channel === 'online' ? 'Online' : channel === 'offline' ? 'Offline' : 'All' },
     { item: 'Bills', value: summary.count },
     { item: 'Online amount', value: summary.online },
     { item: 'Offline amount', value: summary.offline },
@@ -109,21 +196,86 @@ async function billsWorkbook(admin, query = {}) {
     { item: 'Cash amount', value: summary.cash },
     { item: 'Total amount', value: summary.total },
   ]);
+  styleHeader(summarySheet);
+
   const sheet = book.addWorksheet('Bills');
   sheet.columns = [
     { header: 'Date', key: 'date', width: 24 },
     { header: 'Bill', key: 'id', width: 16 },
     { header: 'Channel', key: 'channel', width: 12 },
+    { header: 'Type', key: 'kind', width: 16 },
+    { header: 'Custom order', key: 'customOrder', width: 16 },
     { header: 'Customer', key: 'customer', width: 22 },
     { header: 'Phone', key: 'phone', width: 16 },
+    { header: 'Email', key: 'email', width: 26 },
     { header: 'Payment', key: 'paymentMethod', width: 12 },
+    { header: 'UTR', key: 'utr', width: 20 },
+    { header: 'Status', key: 'status', width: 16 },
+    { header: 'Actual amount', key: 'subtotal', width: 14 },
+    { header: 'Given price', key: 'givenPrice', width: 14 },
+    { header: 'Reduced amount', key: 'discount', width: 16 },
+    { header: 'Shipping', key: 'shipping', width: 12 },
     { header: 'Amount', key: 'amount', width: 12 },
     { header: 'Branch', key: 'branch', width: 16 },
-    { header: 'Items', key: 'items', width: 40 },
+    { header: 'Address', key: 'address', width: 36 },
+    { header: 'Note', key: 'note', width: 32 },
+    { header: 'Items', key: 'items', width: 56 },
   ];
   rows.forEach((row) => sheet.addRow(row));
   sheet.addRow({});
-  sheet.addRow({ customer: 'Total', amount: summary.total });
+  sheet.addRow({
+    customer: 'Total',
+    subtotal: money(rows.reduce((sum, row) => sum + row.subtotal, 0)),
+    givenPrice: money(rows.reduce((sum, row) => sum + row.givenPrice, 0)),
+    discount: money(rows.reduce((sum, row) => sum + row.discount, 0)),
+    shipping: money(rows.reduce((sum, row) => sum + row.shipping, 0)),
+    amount: summary.total,
+  });
+  styleHeader(sheet);
+  moneyColumns(sheet, ['subtotal', 'givenPrice', 'discount', 'shipping', 'amount']);
+
+  const itemsSheet = book.addWorksheet('Line items');
+  itemsSheet.columns = [
+    { header: 'Date', key: 'date', width: 24 },
+    { header: 'Bill', key: 'id', width: 16 },
+    { header: 'Channel', key: 'channel', width: 12 },
+    { header: 'Customer', key: 'customer', width: 22 },
+    { header: 'Phone', key: 'phone', width: 16 },
+    { header: 'Product', key: 'name', width: 28 },
+    { header: 'Category', key: 'category', width: 18 },
+    { header: 'Size', key: 'size', width: 14 },
+    { header: 'Color', key: 'color', width: 14 },
+    { header: 'Barcode', key: 'barcode', width: 16 },
+    { header: 'Qty', key: 'qty', width: 8 },
+    { header: 'Price', key: 'price', width: 12 },
+    { header: 'Line total', key: 'lineTotal', width: 12 },
+    { header: 'Payment', key: 'paymentMethod', width: 12 },
+    { header: 'Branch', key: 'branch', width: 16 },
+  ];
+  rows.forEach((row) => {
+    (row.itemLines || []).forEach((item) => {
+      itemsSheet.addRow({
+        date: row.date,
+        id: row.id,
+        channel: row.channel,
+        customer: row.customer,
+        phone: row.phone,
+        name: item.name,
+        category: item.category,
+        size: item.size,
+        color: item.color,
+        barcode: item.barcode,
+        qty: item.qty,
+        price: item.price,
+        lineTotal: item.lineTotal,
+        paymentMethod: row.paymentMethod,
+        branch: row.branch,
+      });
+    });
+  });
+  styleHeader(itemsSheet);
+  moneyColumns(itemsSheet, ['price', 'lineTotal']);
+
   const buffer = await book.xlsx.writeBuffer();
   return {
     filename: `srk-bills-${range.value}.xlsx`,
