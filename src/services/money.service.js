@@ -39,9 +39,10 @@ function itemLines(items = []) {
 
 function itemsText(items = []) {
   return itemLines(items).map((item) => {
-    const bits = [item.name, item.size, item.color].filter(Boolean);
-    return `${bits.join(' · ')} x${item.qty} @ ${item.price}`;
-  }).join('; ');
+    const bits = [item.name, item.size || '-', item.color || '-'].filter(Boolean);
+    const barcode = item.barcode || 'No barcode';
+    return `${bits.join(' · ')} × ${item.qty} · ${barcode} · ${item.price} · ${item.lineTotal}`;
+  }).join('\n');
 }
 
 function addressText(address = {}) {
@@ -60,6 +61,12 @@ function kindLabel(value) {
 function styleHeader(sheet) {
   sheet.getRow(1).font = { bold: true };
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  if (sheet.columnCount > 0) {
+    sheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: sheet.columnCount },
+    };
+  }
 }
 
 function moneyColumns(sheet, keys) {
@@ -68,6 +75,23 @@ function moneyColumns(sheet, keys) {
     if (column) column.numFmt = '#,##0.00';
   });
 }
+
+function wrapColumns(sheet, keys) {
+  keys.forEach((key) => {
+    const column = sheet.getColumn(key);
+    if (column) column.alignment = { wrapText: true, vertical: 'top' };
+  });
+}
+
+function openOnFirstSheet(book) {
+  book.views = [{ activeTab: 0, firstSheet: 0, visibility: 'visible' }];
+}
+
+const EXPENSE_LABEL = {
+  received: 'Cash received',
+  given: 'Cash given',
+  taken: 'Cash taken',
+};
 
 async function listBillRows(admin, query = {}) {
   const range = rangeFor(query.period, query.period === 'month' ? query.month : query.date);
@@ -180,59 +204,43 @@ async function billsWorkbook(admin, query = {}) {
   const channel = String(query.channel || 'all').toLowerCase();
   const book = new ExcelJS.Workbook();
   book.creator = 'SRK Vibes';
-  const summarySheet = book.addWorksheet('Summary');
-  summarySheet.columns = [
-    { header: 'Item', key: 'item', width: 28 },
-    { header: 'Value', key: 'value', width: 22 },
-  ];
-  summarySheet.addRows([
-    { item: 'Period', value: range.period === 'month' ? 'Month' : 'Day' },
-    { item: 'Date', value: range.value },
-    { item: 'Channel', value: channel === 'online' ? 'Online' : channel === 'offline' ? 'Offline' : 'All' },
-    { item: 'Bills', value: summary.count },
-    { item: 'Online amount', value: summary.online },
-    { item: 'Offline amount', value: summary.offline },
-    { item: 'UPI amount', value: summary.upi },
-    { item: 'Cash amount', value: summary.cash },
-    { item: 'Total amount', value: summary.total },
-  ]);
-  styleHeader(summarySheet);
 
   const sheet = book.addWorksheet('Bills');
   sheet.columns = [
-    { header: 'Date', key: 'date', width: 24 },
     { header: 'Bill', key: 'id', width: 16 },
+    { header: 'Date', key: 'date', width: 24 },
     { header: 'Channel', key: 'channel', width: 12 },
     { header: 'Type', key: 'kind', width: 16 },
     { header: 'Custom order', key: 'customOrder', width: 16 },
     { header: 'Customer', key: 'customer', width: 22 },
     { header: 'Phone', key: 'phone', width: 16 },
     { header: 'Email', key: 'email', width: 26 },
-    { header: 'Payment', key: 'paymentMethod', width: 12 },
-    { header: 'UTR', key: 'utr', width: 20 },
-    { header: 'Status', key: 'status', width: 16 },
-    { header: 'Actual amount', key: 'subtotal', width: 14 },
-    { header: 'Given price', key: 'givenPrice', width: 14 },
-    { header: 'Reduced amount', key: 'discount', width: 16 },
-    { header: 'Shipping', key: 'shipping', width: 12 },
-    { header: 'Amount', key: 'amount', width: 12 },
-    { header: 'Branch', key: 'branch', width: 16 },
     { header: 'Address', key: 'address', width: 36 },
     { header: 'Note', key: 'note', width: 32 },
     { header: 'Items', key: 'items', width: 56 },
+    { header: 'Payment', key: 'paymentMethod', width: 12 },
+    { header: 'UTR', key: 'utr', width: 20 },
+    { header: 'Status', key: 'status', width: 16 },
+    { header: 'Actual', key: 'subtotal', width: 14 },
+    { header: 'Given', key: 'givenPrice', width: 14 },
+    { header: 'Reduced', key: 'discount', width: 14 },
+    { header: 'Shipping', key: 'shipping', width: 12 },
+    { header: 'Amount', key: 'amount', width: 12 },
+    { header: 'Branch', key: 'branch', width: 16 },
   ];
   rows.forEach((row) => sheet.addRow(row));
-  sheet.addRow({});
-  sheet.addRow({
-    customer: 'Total',
+  const totalRow = sheet.addRow({
+    id: 'Total',
     subtotal: money(rows.reduce((sum, row) => sum + row.subtotal, 0)),
     givenPrice: money(rows.reduce((sum, row) => sum + row.givenPrice, 0)),
     discount: money(rows.reduce((sum, row) => sum + row.discount, 0)),
     shipping: money(rows.reduce((sum, row) => sum + row.shipping, 0)),
     amount: summary.total,
   });
+  totalRow.font = { bold: true };
   styleHeader(sheet);
   moneyColumns(sheet, ['subtotal', 'givenPrice', 'discount', 'shipping', 'amount']);
+  wrapColumns(sheet, ['address', 'note', 'items']);
 
   const itemsSheet = book.addWorksheet('Line items');
   itemsSheet.columns = [
@@ -275,6 +283,25 @@ async function billsWorkbook(admin, query = {}) {
   });
   styleHeader(itemsSheet);
   moneyColumns(itemsSheet, ['price', 'lineTotal']);
+
+  const summarySheet = book.addWorksheet('Summary');
+  summarySheet.columns = [
+    { header: 'Item', key: 'item', width: 28 },
+    { header: 'Value', key: 'value', width: 22 },
+  ];
+  summarySheet.addRows([
+    { item: 'Period', value: range.period === 'month' ? 'Month' : 'Day' },
+    { item: 'Date', value: range.value },
+    { item: 'Channel', value: channel === 'online' ? 'Online' : channel === 'offline' ? 'Offline' : 'All' },
+    { item: 'Bills', value: summary.count },
+    { item: 'Online amount', value: summary.online },
+    { item: 'Offline amount', value: summary.offline },
+    { item: 'UPI amount', value: summary.upi },
+    { item: 'Cash amount', value: summary.cash },
+    { item: 'Total amount', value: summary.total },
+  ]);
+  styleHeader(summarySheet);
+  openOnFirstSheet(book);
 
   const buffer = await book.xlsx.writeBuffer();
   return {
@@ -346,6 +373,24 @@ async function deleteExpense(admin, id) {
 async function expensesWorkbook(admin, query = {}) {
   const report = await listExpenses(admin, query);
   const book = new ExcelJS.Workbook();
+  book.creator = 'SRK Vibes';
+  const sheet = book.addWorksheet('Expenses');
+  sheet.columns = [
+    { header: 'Date', key: 'date', width: 24 },
+    { header: 'Type', key: 'type', width: 16 },
+    { header: 'Amount', key: 'amount', width: 12 },
+    { header: 'Note', key: 'note', width: 36 },
+    { header: 'Branch', key: 'branch', width: 16 },
+    { header: 'Entered by', key: 'createdByName', width: 20 },
+  ];
+  report.expenses.forEach((entry) => sheet.addRow({
+    ...entry,
+    type: EXPENSE_LABEL[entry.type] || entry.type,
+  }));
+  styleHeader(sheet);
+  moneyColumns(sheet, ['amount']);
+  wrapColumns(sheet, ['note']);
+
   const summary = book.addWorksheet('Summary');
   summary.columns = [
     { header: 'Item', key: 'item', width: 28 },
@@ -360,16 +405,8 @@ async function expensesWorkbook(admin, query = {}) {
     { item: 'Cash taken', value: report.totals.taken },
     { item: 'Counter cash', value: report.totals.counterCash },
   ]);
-  const sheet = book.addWorksheet('Expenses');
-  sheet.columns = [
-    { header: 'Date', key: 'date', width: 24 },
-    { header: 'Type', key: 'type', width: 14 },
-    { header: 'Amount', key: 'amount', width: 12 },
-    { header: 'Note', key: 'note', width: 36 },
-    { header: 'Branch', key: 'branch', width: 16 },
-    { header: 'Entered by', key: 'createdByName', width: 20 },
-  ];
-  report.expenses.forEach((entry) => sheet.addRow(entry));
+  styleHeader(summary);
+  openOnFirstSheet(book);
   return {
     filename: `srk-expenses-${report.value}.xlsx`,
     buffer: await book.xlsx.writeBuffer(),
