@@ -115,7 +115,21 @@ function serializeBill(bill) {
     channel: 'Offline',
     kind: bill.kind || 'sale',
     customOrder: bill.customOrder || '',
+    paymentMethod: bill.paymentMethod === 'UPI' ? 'UPI' : 'Cash',
     branch: bill.branch || 'srkvibes',
+  };
+}
+
+function serializeExpense(entry) {
+  return {
+    id: String(entry._id),
+    type: entry.type,
+    amount: entry.amount,
+    note: entry.note || '',
+    branch: entry.branch || 'srkvibes',
+    createdByName: entry.createdByName || '',
+    date: entry.date,
+    createdAt: entry.createdAt,
   };
 }
 
@@ -193,6 +207,7 @@ module.exports = {
   serializeOrder,
   serializePayment,
   serializeBill,
+  serializeExpense,
   serializeCustomOrder,
   serializePortfolio,
   serializeSettings,

@@ -8,6 +8,7 @@ const {
   serializeOrder, serializePayment, serializeBill, serializeSettings, serializePortfolio, serializeProduct, today, nowStamp,
 } = require('../utils/serialize');
 const { pageParams, pageResult, escapeRegex } = require('../utils/page');
+const { payMethod } = require('../utils/ist');
 
 async function nextNumber(key, prefix, width) {
   const counter = await Counter.findOneAndUpdate(
@@ -475,7 +476,13 @@ function billAmounts(subtotal, givenPrice) {
   return { subtotal: actual, givenPrice: given, discount: Math.round((actual - given) * 100) / 100, total: given };
 }
 
-async function saveBillRecord({ customer, phone, note, items, amounts, branch, kind = 'sale', customOrder = '' }) {
+async function saveBillRecord({ customer, phone, note, items, amounts, branch, kind = 'sale', customOrder = '', paymentMethod }) {
+  let method = 'Cash';
+  try {
+    method = payMethod(paymentMethod);
+  } catch (error) {
+    throw ApiError.badRequest(error.message);
+  }
   const billNumber = await nextNumber('bill', 'OFF', 4);
   const bill = await OfflineBill.create({
     billNumber,
@@ -490,6 +497,7 @@ async function saveBillRecord({ customer, phone, note, items, amounts, branch, k
     date: nowStamp(),
     kind,
     customOrder,
+    paymentMethod: method,
     branch,
   });
   await Order.create({
@@ -507,14 +515,19 @@ async function saveBillRecord({ customer, phone, note, items, amounts, branch, k
   await Payment.create({
     order: `#${billNumber}`,
     amount: bill.total,
-    method: 'Cash',
+    method,
     status: 'Success',
     date: today(),
   });
   return serializeBill(bill);
 }
 
-async function createOfflineBill({ customer, phone, items, note, givenPrice }, admin) {
+async function createOfflineBill({ customer, phone, items, note, givenPrice, paymentMethod }, admin) {
+  try {
+    payMethod(paymentMethod, { required: true });
+  } catch (error) {
+    throw ApiError.badRequest(error.message);
+  }
   if (!items?.length) throw ApiError.badRequest('Scan or enter at least one barcode.');
   const packed = [];
   for (const item of items) {
@@ -567,6 +580,7 @@ async function createOfflineBill({ customer, phone, items, note, givenPrice }, a
     items: packed,
     amounts: billAmounts(subtotal, givenPrice),
     branch,
+    paymentMethod,
   });
 }
 

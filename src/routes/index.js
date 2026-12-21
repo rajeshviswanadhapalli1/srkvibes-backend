@@ -5,6 +5,7 @@ const upload = require('../middleware/upload');
 const authService = require('../services/auth.service');
 const catalog = require('../services/catalog.service');
 const commerce = require('../services/commerce.service');
+const money = require('../services/money.service');
 const custom = require('../services/custom.service');
 const branches = require('../services/branch.service');
 const { serializeUser } = require('../utils/serialize');
@@ -190,6 +191,37 @@ router.get('/admin/bills', authenticate, staff, asyncHandler(async (req, res) =>
 
 router.post('/admin/bills', authenticate, staff, requireMenu('offline-bill'), asyncHandler(async (req, res) => {
   res.status(201).json({ bill: await commerce.createOfflineBill(req.body || {}, req.user) });
+}));
+
+router.get('/admin/sales-bills', authenticate, staff, requireMenu('sales-bills'), asyncHandler(async (req, res) => {
+  res.json(await money.billsReport(req.user, req.query));
+}));
+
+router.get('/admin/sales-bills/export', authenticate, staff, requireMenu('sales-bills'), asyncHandler(async (req, res) => {
+  const file = await money.billsWorkbook(req.user, req.query);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.send(Buffer.from(file.buffer));
+}));
+
+router.get('/admin/expenses', authenticate, staff, requireMenu('expenses'), asyncHandler(async (req, res) => {
+  res.json(await money.listExpenses(req.user, req.query));
+}));
+
+router.post('/admin/expenses', authenticate, staff, requireMenu('expenses'), asyncHandler(async (req, res) => {
+  res.status(201).json({ expense: await money.createExpense(req.user, req.body || {}) });
+}));
+
+router.delete('/admin/expenses/:id', authenticate, staff, requireMenu('expenses'), asyncHandler(async (req, res) => {
+  await money.deleteExpense(req.user, req.params.id);
+  res.json({ ok: true });
+}));
+
+router.get('/admin/expenses/export', authenticate, staff, requireMenu('expenses'), asyncHandler(async (req, res) => {
+  const file = await money.expensesWorkbook(req.user, req.query);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.send(Buffer.from(file.buffer));
 }));
 
 router.get('/admin/barcode/:code', authenticate, staff, asyncHandler(async (req, res) => {

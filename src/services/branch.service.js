@@ -122,7 +122,7 @@ async function saveBranch(body, file, existingSlug) {
 
 const ASSISTANT_MENUS = [
   'dashboard', 'products', 'portfolio', 'categories', 'orders', 'customers', 'payments',
-  'barcodes', 'offline-bill', 'offline-bills', 'custom-products',
+  'barcodes', 'offline-bill', 'offline-bills', 'sales-bills', 'expenses', 'custom-products',
 ];
 
 function cleanMenus(menus) {

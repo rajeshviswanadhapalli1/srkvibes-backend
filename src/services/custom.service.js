@@ -90,6 +90,7 @@ async function createCustomOrder(body, file, admin) {
       branch: branch.slug,
       kind: 'custom-advance',
       customOrder: orderNumber,
+      paymentMethod: body.paymentMethod,
     });
     advanceBill = bill.id;
   }
@@ -145,6 +146,7 @@ async function updateCustomOrder(id, body, admin) {
         branch: order.branch,
         kind: 'custom-balance',
         customOrder: order.orderNumber,
+        paymentMethod: body.paymentMethod,
       });
       order.balanceBill = bill.id;
       order.remaining = 0;

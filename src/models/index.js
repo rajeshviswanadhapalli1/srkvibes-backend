@@ -132,7 +132,18 @@ const offlineBillSchema = new mongoose.Schema({
   channel: { type: String, default: 'Offline' },
   kind: { type: String, default: 'sale' },
   customOrder: { type: String, default: '' },
+  paymentMethod: { type: String, enum: ['UPI', 'Cash'], default: 'Cash' },
   branch: { type: String, default: 'srkvibes', index: true },
+}, { timestamps: true });
+
+const expenseSchema = new mongoose.Schema({
+  type: { type: String, enum: ['received', 'given', 'taken'], required: true },
+  amount: { type: Number, required: true, min: 0 },
+  note: { type: String, default: '' },
+  branch: { type: String, default: 'srkvibes', index: true },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdByName: { type: String, default: '' },
+  date: { type: String, required: true },
 }, { timestamps: true });
 
 const customOrderSchema = new mongoose.Schema({
@@ -211,6 +222,7 @@ module.exports = {
   Order: mongoose.model('Order', orderSchema),
   Payment: mongoose.model('Payment', paymentSchema),
   OfflineBill: mongoose.model('OfflineBill', offlineBillSchema),
+  Expense: mongoose.model('Expense', expenseSchema),
   CustomOrder: mongoose.model('CustomOrder', customOrderSchema),
   Setting: mongoose.model('Setting', settingSchema),
   Faq: mongoose.model('Faq', faqSchema),
